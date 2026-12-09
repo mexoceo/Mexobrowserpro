@@ -1,0 +1,182 @@
+package com.mexo.browser.ui
+
+import android.graphics.Bitmap
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import com.mexo.browser.R
+import com.mexo.browser.core.BrowserTab
+import com.mexo.browser.data.Bookmark
+import com.mexo.browser.data.HistoryEntry
+import java.text.DateFormat
+import java.util.Date
+
+data class SpeedDialItem(val name: String, val url: String, val custom: Boolean = false)
+
+class SpeedDialAdapter(
+    private var items: List<SpeedDialItem>,
+    private val onClick: (SpeedDialItem) -> Unit,
+    private val onLongClick: (SpeedDialItem) -> Unit
+) : RecyclerView.Adapter<SpeedDialAdapter.VH>() {
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val initial: TextView = v.findViewById(R.id.dialInitial)
+        val name: TextView = v.findViewById(R.id.dialName)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_speed_dial, parent, false))
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val item = items[position]
+        holder.initial.text = item.name.firstOrNull()?.uppercase() ?: "?"
+        holder.name.text = item.name
+        holder.itemView.setOnClickListener { onClick(item) }
+        holder.itemView.setOnLongClickListener { onLongClick(item); true }
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    fun submit(list: List<SpeedDialItem>) {
+        items = list
+        notifyDataSetChanged()
+    }
+}
+
+/** Simple title + subtitle rows used for recent history, news and suggestions. */
+class LinkRowAdapter(
+    private var items: List<Pair<String, String>>,
+    private val onClick: (Pair<String, String>) -> Unit
+) : RecyclerView.Adapter<LinkRowAdapter.VH>() {
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val title: TextView = v.findViewById(R.id.rowTitle)
+        val subtitle: TextView = v.findViewById(R.id.rowSubtitle)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_link_row, parent, false))
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val item = items[position]
+        holder.title.text = item.first
+        holder.subtitle.text = item.second
+        holder.itemView.setOnClickListener { onClick(item) }
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    fun submit(list: List<Pair<String, String>>) {
+        items = list
+        notifyDataSetChanged()
+    }
+}
+
+class TabCardAdapter(
+    private var tabs: List<BrowserTab>,
+    private var activeId: Long,
+    private val onSelect: (BrowserTab) -> Unit,
+    private val onClose: (BrowserTab) -> Unit
+) : RecyclerView.Adapter<TabCardAdapter.VH>() {
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val thumb: ImageView = v.findViewById(R.id.tabThumb)
+        val title: TextView = v.findViewById(R.id.tabTitle)
+        val url: TextView = v.findViewById(R.id.tabUrl)
+        val close: ImageView = v.findViewById(R.id.tabClose)
+        val privateBadge: TextView = v.findViewById(R.id.tabPrivateBadge)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_tab_card, parent, false))
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val tab = tabs[position]
+        holder.title.text = tab.title.ifBlank { if (tab.showingHome) "New Tab" else tab.currentUrl }
+        holder.url.text = if (tab.showingHome) "Mexo Home" else tab.currentUrl
+        holder.privateBadge.visibility = if (tab.isPrivate) View.VISIBLE else View.GONE
+        val bmp: Bitmap? = tab.thumbnail
+        if (bmp != null) holder.thumb.setImageBitmap(bmp) else holder.thumb.setImageResource(R.drawable.ic_globe)
+        holder.thumb.scaleType = if (bmp != null) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
+        holder.itemView.alpha = if (tab.id == activeId) 1.0f else 0.75f
+        holder.itemView.setOnClickListener { onSelect(tab) }
+        holder.close.setOnClickListener { onClose(tab) }
+    }
+
+    override fun getItemCount(): Int = tabs.size
+
+    fun submit(list: List<BrowserTab>, active: Long) {
+        tabs = list
+        activeId = active
+        notifyDataSetChanged()
+    }
+}
+
+class BookmarkAdapter(
+    private var items: List<Bookmark>,
+    private val onClick: (Bookmark) -> Unit,
+    private val onLongClick: (Bookmark) -> Unit
+) : RecyclerView.Adapter<BookmarkAdapter.VH>() {
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val title: TextView = v.findViewById(R.id.rowTitle)
+        val subtitle: TextView = v.findViewById(R.id.rowSubtitle)
+        val fav: TextView = v.findViewById(R.id.rowBadge)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_link_row, parent, false))
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val b = items[position]
+        holder.title.text = b.title
+        holder.subtitle.text = "${b.folder} • ${b.url}"
+        holder.fav.visibility = if (b.isFavorite) View.VISIBLE else View.GONE
+        holder.fav.text = "★"
+        holder.itemView.setOnClickListener { onClick(b) }
+        holder.itemView.setOnLongClickListener { onLongClick(b); true }
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    fun submit(list: List<Bookmark>) {
+        items = list
+        notifyDataSetChanged()
+    }
+}
+
+class HistoryAdapter(
+    private var items: List<HistoryEntry>,
+    private val onClick: (HistoryEntry) -> Unit,
+    private val onDelete: (HistoryEntry) -> Unit
+) : RecyclerView.Adapter<HistoryAdapter.VH>() {
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val title: TextView = v.findViewById(R.id.rowTitle)
+        val subtitle: TextView = v.findViewById(R.id.rowSubtitle)
+        val delete: ImageView = v.findViewById(R.id.rowDelete)
+    }
+
+    private val timeFmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_history_row, parent, false))
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val h = items[position]
+        holder.title.text = h.title.ifBlank { h.url }
+        holder.subtitle.text = "${h.url}\n${timeFmt.format(Date(h.visitedAt))}"
+        holder.itemView.setOnClickListener { onClick(h) }
+        holder.delete.setOnClickListener { onDelete(h) }
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    fun submit(list: List<HistoryEntry>) {
+        items = list
+        notifyDataSetChanged()
+    }
+}
