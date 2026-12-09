@@ -83,3 +83,38 @@ app/src/main/java/com/mexo/browser/
 - Package: `com.mexo.browser` • minSdk 26 (Android 8.0+) • targetSdk 34
 - The debug APK is signed with the included fixed debug keystore, so GitHub Actions builds install over each other without signature conflicts.
 - Private-tab note: WebView shares one cookie store per app process on Android, so private tabs guarantee no history (the tab's own history and cache are cleared when it closes) and no session restore; cookies are shared app-wide — use "Clear browsing data" to remove them completely.
+
+## What's new in v2.0
+
+- **Real filter engine (Priority 1 fix):** the ad blocker is now an EasyList-compatible
+  engine (`core/FilterEngine.kt`) supporting `||domain^` rules, substring and wildcard
+  rules, `@@` exceptions, `$third-party`, `$domain=` and resource-type options.
+  EasyList blocks ads, EasyPrivacy blocks trackers, each with its own switch.
+  A compact list ships in the app; **Privacy Guard → Update filter lists** downloads
+  the full EasyList + EasyPrivacy from easylist.to (with version / last-updated shown).
+- **Privacy Guard dashboard:** real blocked-request statistics (total, trackers,
+  per-site top list, reset), whitelist management, cookie controls, clear data.
+  Only requests actually blocked are counted — nothing is faked.
+- **Quetta-style UI:** pink/magenta accent (changeable: pink/purple/blue/green/orange),
+  grouped rounded-card Settings, and an expandable bottom control panel
+  (Favorites / History / Downloads / Playlist, Set as Default Browser, Privacy Guard,
+  Settings, plus forward / add-bookmark / power / extensions / refresh actions).
+- **Tabs:** pin tabs, duplicate tab, close duplicate tabs, close other tabs,
+  tab search, and colour tab groups (pink/blue/green/orange) with group filters.
+- **Extensions (Beta):** built-in modules — Night Mode for web pages and Offline
+  Pages (save page as .mht, reopen from Playlist). Chrome/Firefox extensions cannot
+  run in Android WebView; this is stated honestly in the Extensions screen.
+- **Video Options:** media autoplay, full-screen orientation, picture-in-picture
+  for full-screen video (Android 8+).
+- **More:** custom homepage URL, startup behaviour (restore tabs / homepage),
+  third-party cookie control, signed **release workflow**
+  (`.github/workflows/release.yml`, manual, keystore only via GitHub Secrets),
+  and JVM unit tests for the filter engine (`gradle testDebugUnitTest`, also run in CI).
+
+### Ad-blocking limits (unchanged, honest)
+
+- First-party ads (served from the site's own domain, e.g. most YouTube ads) are not
+  blocked — no rule-based WebView blocker can remove them.
+- Cosmetic element-hiding rules (`##...`) are parsed and counted but not applied;
+  WebView has no native cosmetic filtering.
+- Downloads use Android DownloadManager, which has no true pause/resume API.
