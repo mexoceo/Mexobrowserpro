@@ -19,4 +19,5 @@
     <color name="card_bg">#FFFFFF</color>
     <color name="bar_bg">#FFFFFF</color>
     <color name="field_bg">#EDEDF0</color>
+    <color name="default_btn_bg">#FCE4E9</color>
 </resources>

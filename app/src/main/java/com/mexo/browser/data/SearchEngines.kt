@@ -5,36 +5,42 @@ import android.net.Uri
 enum class SearchEngine(
     val id: String,
     val label: String,
+    val domain: String,
     private val queryTemplate: String,
     val suggestionUrl: String?
 ) {
     GOOGLE(
-        "google", "Google",
+        "google", "Google", "google.com",
         "https://www.google.com/search?q=%s",
         "https://suggestqueries.google.com/complete/search?client=firefox&q="
     ),
     BING(
-        "bing", "Bing",
+        "bing", "Microsoft Bing", "bing.com",
         "https://www.bing.com/search?q=%s",
         "https://api.bing.com/osjson.aspx?query="
     ),
     DUCKDUCKGO(
-        "duckduckgo", "DuckDuckGo",
+        "duckduckgo", "DuckDuckGo", "duckduckgo.com",
         "https://duckduckgo.com/?q=%s",
         "https://duckduckgo.com/ac/?type=list&q="
     ),
     BRAVE(
-        "brave", "Brave Search",
+        "brave", "Brave", "search.brave.com",
         "https://search.brave.com/search?q=%s",
         "https://search.brave.com/api/suggest?q="
     ),
     STARTPAGE(
-        "startpage", "Startpage",
+        "startpage", "Startpage", "startpage.com",
         "https://www.startpage.com/sp/search?query=%s",
         null
     ),
+    ECOSIA(
+        "ecosia", "Ecosia", "ecosia.org",
+        "https://www.ecosia.org/search?q=%s",
+        null
+    ),
     CUSTOM(
-        "custom", "Custom",
+        "custom", "Custom", "",
         "",
         null
     );

@@ -22,6 +22,7 @@ import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.GeolocationPermissions
@@ -115,6 +116,12 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private var externalDownload = false
     private var clearOnExit = false
     private var blockCookies = false
+    private var askBeforeDownload = false
+    private var lockIncognito = false
+    private var incognitoUnlocked = false
+    private var showLogo = true
+    private var showSettingsShortcut = true
+    private var wallpaperVariant = "wave"
     /** Remembered per-site permission decisions: "origin|kind" -> allowed. */
     private val sitePermissions = mutableMapOf<String, Boolean>()
     private var panelExpanded = false
@@ -257,14 +264,16 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             zoomControls = SettingsStore.bool(p, SettingsStore.Keys.ZOOM_CONTROLS, true),
             thirdPartyCookies = SettingsStore.bool(p, SettingsStore.Keys.THIRD_PARTY_COOKIES, false),
             httpsUpgrade = SettingsStore.bool(p, SettingsStore.Keys.HTTPS_UPGRADE, true),
-            darkenWeb = SettingsStore.bool(p, SettingsStore.Keys.DARKEN_WEB, false)
+            darkenWeb = SettingsStore.bool(p, SettingsStore.Keys.DARKEN_WEB, false),
+            stopAppRedirects = SettingsStore.bool(p, SettingsStore.Keys.STOP_APP_REDIRECTS, false),
+            forcedZoom = SettingsStore.bool(p, SettingsStore.Keys.FORCED_ZOOM, false)
         )
         searchEngine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
         customSearchUrl = SettingsStore.str(p, SettingsStore.Keys.CUSTOM_SEARCH_URL, "")
         suggestionsEnabled = SettingsStore.bool(p, SettingsStore.Keys.SUGGESTIONS, true)
         newsEnabled = SettingsStore.bool(p, SettingsStore.Keys.NEWS, true)
         downloadNotify = SettingsStore.bool(p, SettingsStore.Keys.DOWNLOAD_NOTIFY, true)
-        addressAtBottom = SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, false)
+        addressAtBottom = SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, true)
         nightModeEnabled = SettingsStore.bool(p, SettingsStore.Keys.EXT_NIGHT_MODE, false)
         pipEnabled = SettingsStore.bool(p, SettingsStore.Keys.PIP_ENABLED, false)
         fsOrientation = SettingsStore.str(p, SettingsStore.Keys.FS_ORIENTATION, "sensor")
@@ -274,6 +283,11 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         externalDownload = SettingsStore.bool(p, SettingsStore.Keys.EXTERNAL_DOWNLOAD, false)
         clearOnExit = SettingsStore.bool(p, SettingsStore.Keys.CLEAR_ON_EXIT, false)
         blockCookies = SettingsStore.bool(p, SettingsStore.Keys.BLOCK_COOKIES, false)
+        askBeforeDownload = SettingsStore.bool(p, SettingsStore.Keys.ASK_BEFORE_DOWNLOAD, false)
+        lockIncognito = SettingsStore.bool(p, SettingsStore.Keys.LOCK_INCOGNITO, false)
+        showLogo = SettingsStore.bool(p, SettingsStore.Keys.SHOW_LOGO, true)
+        showSettingsShortcut = SettingsStore.bool(p, SettingsStore.Keys.SHOW_SETTINGS_SHORTCUT, true)
+        wallpaperVariant = SettingsStore.str(p, SettingsStore.Keys.WALLPAPER, "wave")
         try {
             CookieManager.getInstance().setAcceptCookie(!blockCookies)
         } catch (_: Exception) {
@@ -308,7 +322,8 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                         t.webView.settings.textZoom = prefs.textZoom
                         t.webView.settings.javaScriptEnabled = prefs.javaScriptEnabled
                         t.webView.settings.mediaPlaybackRequiresUserGesture = !prefs.mediaAutoplay
-                        t.webView.settings.builtInZoomControls = prefs.zoomControls
+                        t.webView.settings.builtInZoomControls = prefs.zoomControls || prefs.forcedZoom
+                        t.stopAppRedirects = prefs.stopAppRedirects
                         CookieManager.getInstance()
                             .setAcceptThirdPartyCookies(t.webView, prefs.thirdPartyCookies)
                         t.httpsUpgrade = prefs.httpsUpgrade
@@ -318,14 +333,21 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                 }
                 applyAddressBarPosition()
                 if (wasAddressAtBottom != addressAtBottom) applyAddressBarPosition()
-                // Homepage background
+                // Start page: wallpaper variant / custom photo / logo
+                binding.homeWallpaper.variant =
+                    if (wallpaperVariant == "photo") "plain" else wallpaperVariant
                 val bg = SettingsStore.str(p, SettingsStore.Keys.HOME_BG_URI, "")
-                if (bg.isNotBlank()) {
+                if (wallpaperVariant == "photo" && bg.isNotBlank()) {
+                    binding.homeBg.visibility = View.VISIBLE
                     try {
                         binding.homeBg.setImageURI(Uri.parse(bg))
                     } catch (_: Exception) {
                     }
+                } else {
+                    binding.homeBg.visibility = View.GONE
                 }
+                binding.homeWordmark.visibility = if (showLogo) View.VISIBLE else View.GONE
+                updateEngineBadge()
                 binding.newsHeader.visibility = if (newsEnabled) View.VISIBLE else View.GONE
                 binding.newsList.visibility = if (newsEnabled) View.VISIBLE else View.GONE
                 if (newsEnabled) loadNews()
@@ -335,16 +357,25 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun applyAddressBarPosition() {
-        val column = binding.mainColumn
+        val parent = binding.mainColumn
         val topBar = binding.topBar
-        val bottomBar = binding.bottomBar
-        val parent = topBar.parent as? LinearLayout ?: return
-        if (addressAtBottom && parent.indexOfChild(topBar) < parent.indexOfChild(bottomBar)) {
-            parent.removeView(topBar)
-            parent.addView(topBar, parent.indexOfChild(bottomBar))
-        } else if (!addressAtBottom && parent.indexOfChild(topBar) != 0) {
-            parent.removeView(topBar)
-            parent.addView(topBar, 0)
+        val panel = binding.controlPanel
+        val content = binding.contentFrame
+        if (addressAtBottom) {
+            // Quetta layout: content, panel sheet, address pill at the bottom.
+            if (parent.indexOfChild(topBar) != parent.childCount - 1) {
+                parent.removeView(topBar)
+                parent.removeView(panel)
+                parent.addView(panel)
+                parent.addView(topBar)
+            }
+        } else {
+            if (parent.indexOfChild(topBar) != 0) {
+                parent.removeView(topBar)
+                parent.removeView(panel)
+                parent.addView(topBar, 0)
+                parent.addView(panel, parent.indexOfChild(content) + 1)
+            }
         }
     }
 
@@ -353,8 +384,11 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private fun setupHome() {
         speedDialAdapter = SpeedDialAdapter(emptyList(),
             onClick = { item ->
-                if (item.url == ADD_TILE_URL) showAddShortcutDialog()
-                else loadInActiveTab(item.url)
+                when (item.url) {
+                    ADD_TILE_URL -> showAddShortcutDialog()
+                    SETTINGS_TILE_URL -> startActivity(Intent(this, SettingsActivity::class.java))
+                    else -> loadInActiveTab(item.url)
+                }
             },
             onLongClick = { item ->
                 if (item.custom) confirmDeleteShortcut(item)
@@ -377,13 +411,6 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         binding.suggestionsList.layoutManager = LinearLayoutManager(this)
         binding.suggestionsList.adapter = suggestionAdapter
 
-        binding.homeSearch.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                submitAddress(binding.homeSearch.text.toString())
-                true
-            } else false
-        }
-        binding.btnHomeGo.setOnClickListener { submitAddress(binding.homeSearch.text.toString()) }
     }
 
     private fun observeHomeData() {
@@ -410,7 +437,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             } catch (_: Exception) {
             }
         }
-        items.add(SpeedDialItem("+ Add", ADD_TILE_URL))
+        if (showSettingsShortcut) {
+            items.add(SpeedDialItem("Settings", SETTINGS_TILE_URL, iconRes = R.drawable.ic_settings))
+        }
+        items.add(SpeedDialItem("Add", ADD_TILE_URL, iconRes = R.drawable.ic_add))
         speedDialAdapter.submit(items)
     }
 
@@ -570,31 +600,38 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         })
 
         binding.btnReload.setOnClickListener {
-            val tab = activeTab ?: return@setOnClickListener
-            if (tab.showingHome) return@setOnClickListener
-            if (loading) tab.webView.stopLoading() else tab.webView.reload()
+            activeTab?.webView?.stopLoading()
         }
-        binding.btnLock.setOnClickListener { showSiteInfo() }
-        binding.btnBack.setOnClickListener { activeTab?.webView?.let { if (it.canGoBack()) it.goBack() } }
-        binding.btnForward.setOnClickListener { activeTab?.webView?.let { if (it.canGoForward()) it.goForward() } }
+        binding.engineBadge.setOnClickListener { showEnginePicker() }
+        binding.engineBadge.setOnLongClickListener { showSiteInfo(); true }
         binding.btnHome.setOnClickListener { showHome() }
         binding.btnTabs.setOnClickListener { showTabsSheet() }
         binding.btnMenu.setOnClickListener { showMainMenu(it) }
 
-        // Swipe left/right on the bottom bar switches tabs.
+        // Swipe on the address bar: left/right switches tabs, up opens the
+        // panel sheet, down closes it.
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
                 if (e1 == null) return false
                 val dx = e2.x - e1.x
-                if (kotlin.math.abs(dx) > 120 && kotlin.math.abs(vx) > 200) {
+                val dy = e2.y - e1.y
+                if (kotlin.math.abs(dx) > kotlin.math.abs(dy) && kotlin.math.abs(dx) > 90) {
                     switchByOffset(if (dx < 0) 1 else -1)
+                    return true
+                }
+                if (dy < -60 && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                    setPanelExpanded(true)
+                    return true
+                }
+                if (dy > 60 && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                    setPanelExpanded(false)
                     return true
                 }
                 return false
             }
         })
         val touchListener = View.OnTouchListener { _, ev -> detector.onTouchEvent(ev); false }
-        binding.bottomBar.setOnTouchListener(touchListener)
+        binding.topBar.setOnTouchListener(touchListener)
 
         // Find bar
         binding.btnFindClose.setOnClickListener { hideFindBar() }
@@ -639,25 +676,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                 else -> true
             }
         }
-        binding.btnPanelFavorites.setOnClickListener {
-            setPanelExpanded(false)
-            startActivity(
-                Intent(this, BookmarksActivity::class.java)
-                    .putExtra(BookmarksActivity.EXTRA_FAVORITES, true)
-            )
-        }
-        binding.btnPanelHistory.setOnClickListener {
-            setPanelExpanded(false)
-            startActivity(Intent(this, HistoryActivity::class.java))
-        }
-        binding.btnPanelDownloads.setOnClickListener {
-            setPanelExpanded(false)
-            startActivity(Intent(this, DownloadsActivity::class.java))
-        }
-        binding.btnPanelPlaylist.setOnClickListener {
-            setPanelExpanded(false)
-            startActivity(Intent(this, PlaylistActivity::class.java))
-        }
+        binding.btnPanelFavorites.setOnClickListener { openLibrary("favorites") }
+        binding.btnPanelHistory.setOnClickListener { openLibrary("history") }
+        binding.btnPanelDownloads.setOnClickListener { openLibrary("downloads") }
+        binding.btnPanelPlaylist.setOnClickListener { openLibrary("playlist") }
         binding.btnSetDefault.setOnClickListener { DefaultBrowser.request(this) }
         binding.rowPrivacyGuard.setOnClickListener {
             setPanelExpanded(false)
@@ -687,66 +709,40 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             val tab = activeTab ?: return@setOnClickListener
             if (!tab.showingHome) tab.webView.reload()
         }
-        binding.btnHomeCustomize.setOnClickListener { showCustomizeDialog() }
+        binding.btnHomeCustomize.setOnClickListener {
+            startActivity(
+                Intent(this, SettingsSubActivity::class.java)
+                    .putExtra(SettingsSubActivity.EXTRA_MODE, SettingsSubActivity.MODE_START_PAGE)
+            )
+        }
     }
 
     private fun setPanelExpanded(expanded: Boolean) {
         panelExpanded = expanded
-        binding.panelBody.visibility = if (expanded) View.VISIBLE else View.GONE
         if (expanded) {
-            binding.panelBody.alpha = 0f
-            binding.panelBody.animate().alpha(1f).setDuration(180).start()
+            binding.controlPanel.visibility = View.VISIBLE
+            binding.controlPanel.translationY = 120f
+            binding.controlPanel.alpha = 0f
+            binding.controlPanel.animate().translationY(0f).alpha(1f).setDuration(220).start()
+            updateNavButtons()
+        } else {
+            binding.controlPanel.visibility = View.GONE
         }
     }
 
-    private fun showCustomizeDialog() {
-        val items = arrayOf(
-            "Change homepage wallpaper",
-            "Remove homepage wallpaper",
-            "Add a shortcut",
-            "Appearance settings"
+    private fun openLibrary(tab: String) {
+        setPanelExpanded(false)
+        startActivity(
+            Intent(this, LibraryActivity::class.java)
+                .putExtra(LibraryActivity.EXTRA_TAB, tab)
         )
-        AlertDialog.Builder(this)
-            .setTitle("Customize home page")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> bgPickerLauncher.launch(arrayOf("image/*"))
-                    1 -> lifecycleScope.launch {
-                        settings.set(SettingsStore.Keys.HOME_BG_URI, "")
-                        binding.homeBg.setImageDrawable(null)
-                        Toast.makeText(this@MainActivity, "Wallpaper removed", Toast.LENGTH_SHORT).show()
-                    }
-                    2 -> showAddShortcutDialog()
-                    3 -> startActivity(Intent(this, SettingsActivity::class.java))
-                }
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
-
-    private val bgPickerLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                try {
-                    contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: Exception) {
-                }
-                lifecycleScope.launch {
-                    settings.set(SettingsStore.Keys.HOME_BG_URI, uri.toString())
-                    try {
-                        binding.homeBg.setImageURI(uri)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }
 
     private fun setupBackPress() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    panelExpanded -> setPanelExpanded(false)
                     fullscreenView != null || fullscreenMode -> exitFullscreen()
                     binding.findBar.visibility == View.VISIBLE -> hideFindBar()
                     binding.suggestionsList.visibility == View.VISIBLE -> hideSuggestions()
@@ -787,6 +783,43 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun switchTab(tab: BrowserTab) {
+        if (tab.isPrivate && lockIncognito && !incognitoUnlocked) {
+            promptIncognitoUnlock { doSwitchTab(tab) }
+            return
+        }
+        doSwitchTab(tab)
+    }
+
+    private fun promptIncognitoUnlock(onUnlocked: () -> Unit) {
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                incognitoUnlocked = true
+                onUnlocked()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                Toast.makeText(this@MainActivity, errString, Toast.LENGTH_SHORT).show()
+            }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Private tabs are locked")
+            .setSubtitle("Unlock to view private tabs")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        try {
+            prompt.authenticate(info)
+        } catch (_: Exception) {
+            // No biometric hardware / no lock set up: don't trap the user.
+            incognitoUnlocked = true
+            onUnlocked()
+        }
+    }
+
+    private fun doSwitchTab(tab: BrowserTab) {
         captureThumbnail(activeTab)
         activeTab = tab
         binding.webContainer.removeAllViews()
@@ -926,10 +959,13 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         val view = LayoutInflater.from(this).inflate(R.layout.sheet_tabs, null)
         val list = view.findViewById<RecyclerView>(R.id.tabsList)
         var searchQuery = ""
-        var groupFilter = -1 // -1 = all groups, 0..4 = group tag (0 = ungrouped shown in All only)
+        var groupFilter = -1 // -1 = all groups, 0..4 = group tag
+        var privateOnly = false
+        var columns = 2
 
         fun filteredTabs(): List<BrowserTab> {
             var result = tabs.toList()
+            if (privateOnly) result = result.filter { it.isPrivate }
             if (groupFilter > 0) result = result.filter { it.groupTag == groupFilter }
             if (searchQuery.isNotBlank()) {
                 val q = searchQuery.lowercase()
@@ -940,35 +976,66 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             return result
         }
 
+        val countText = view.findViewById<android.widget.TextView>(R.id.tabCountText)
+        fun refresh() {
+            (list.adapter as? TabCardAdapter)?.submit(filteredTabs(), activeTab?.id ?: -1)
+            countText.text = tabs.size.toString()
+        }
+
         val adapter = TabCardAdapter(filteredTabs(), activeTab?.id ?: -1,
             onSelect = { tab -> dialog.dismiss(); switchTab(tab) },
-            onClose = { tab ->
-                closeTab(tab)
-                (list.adapter as? TabCardAdapter)?.submit(filteredTabs(), activeTab?.id ?: -1)
-            },
-            onLongClick = { tab ->
-                showTabActions(tab) {
-                    (list.adapter as? TabCardAdapter)?.submit(filteredTabs(), activeTab?.id ?: -1)
-                }
-            })
-        list.layoutManager = GridLayoutManager(this, 2)
+            onClose = { tab -> closeTab(tab); refresh() },
+            onLongClick = { tab -> showTabActions(tab) { refresh() } })
+        list.layoutManager = GridLayoutManager(this, columns)
         list.adapter = adapter
+        countText.text = tabs.size.toString()
 
         val search = view.findViewById<EditText>(R.id.tabsSearch)
         search.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
                 searchQuery = s?.toString()?.trim() ?: ""
-                adapter.submit(filteredTabs(), activeTab?.id ?: -1)
+                refresh()
             }
 
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
+        view.findViewById<View>(R.id.btnTabsSearch).setOnClickListener {
+            search.visibility =
+                if (search.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (search.visibility == View.VISIBLE) search.requestFocus()
+        }
+
+        // Segmented filter: all / private / groups
+        val segAll = view.findViewById<android.widget.ImageButton>(R.id.segAllTabs)
+        val segPrivate = view.findViewById<android.widget.ImageButton>(R.id.segPrivateTabs)
+        val segGroups = view.findViewById<android.widget.ImageButton>(R.id.segGroupTabs)
+        val chipsRow = view.findViewById<View>(R.id.groupChipsRow)
+        fun selectSegment(which: Int) {
+            val segs = listOf(segAll, segPrivate, segGroups)
+            segs.forEachIndexed { i, btn ->
+                if (i == which) {
+                    btn.setBackgroundResource(R.drawable.bg_circle_accent)
+                    btn.imageTintList =
+                        android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                } else {
+                    btn.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    btn.imageTintList = null
+                }
+            }
+            privateOnly = which == 1
+            chipsRow.visibility = if (which == 2) View.VISIBLE else View.GONE
+            if (which != 2) groupFilter = -1
+            refresh()
+        }
+        segAll.setOnClickListener { selectSegment(0) }
+        segPrivate.setOnClickListener { selectSegment(1) }
+        segGroups.setOnClickListener { selectSegment(2) }
 
         fun chip(id: Int, group: Int) {
             view.findViewById<View>(id).setOnClickListener {
                 groupFilter = group
-                adapter.submit(filteredTabs(), activeTab?.id ?: -1)
+                refresh()
             }
         }
         chip(R.id.chipGroupAll, -1)
@@ -977,6 +1044,28 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         chip(R.id.chipGroup3, 3)
         chip(R.id.chipGroup4, 4)
 
+        view.findViewById<View>(R.id.btnTabsOverflow).setOnClickListener { anchor ->
+            val popup = PopupMenu(this, anchor)
+            popup.menu.add("Close duplicate tabs")
+            popup.menu.add("Close all tabs")
+            popup.setOnMenuItemClickListener { item ->
+                when (item.title) {
+                    "Close duplicate tabs" -> closeDuplicateTabs()
+                    "Close all tabs" -> closeAllTabs()
+                }
+                refresh()
+                true
+            }
+            popup.show()
+        }
+        view.findViewById<View>(R.id.btnTabGrid).setOnClickListener {
+            columns = if (columns == 2) 3 else 2
+            list.layoutManager = GridLayoutManager(this, columns)
+        }
+        view.findViewById<View>(R.id.btnCloseDupes).setOnClickListener {
+            closeDuplicateTabs()
+            refresh()
+        }
         view.findViewById<View>(R.id.btnNewTab).setOnClickListener {
             dialog.dismiss(); createTab(isPrivate = false)
         }
@@ -985,9 +1074,16 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         }
         view.findViewById<View>(R.id.btnCloseAllTabs).setOnClickListener {
             closeAllTabs()
-            adapter.submit(filteredTabs(), activeTab?.id ?: -1)
+            refresh()
         }
         dialog.setContentView(view)
+        dialog.setOnShowListener {
+            val behavior = dialog.behavior
+            behavior.state =
+                com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+            behavior.skipCollapsed = true
+            behavior.peekHeight = resources.displayMetrics.heightPixels
+        }
         dialog.show()
     }
 
@@ -1058,7 +1154,6 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         hideKeyboard()
         hideSuggestions()
         binding.urlBar.clearFocus()
-        binding.homeSearch.text.clear()
         val url = resolveInput(text) ?: return
         loadInActiveTab(url)
     }
@@ -1098,8 +1193,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         tab.showingHome = true
         binding.homeView.visibility = View.VISIBLE
         binding.urlBar.setText("")
-        binding.urlBar.hint = "Search or type a URL"
-        binding.btnLock.setImageResource(R.drawable.ic_search)
+        binding.urlBar.hint = "Search or type URL"
         loading = false
         updateReloadIcon()
         updateNavButtons()
@@ -1117,26 +1211,88 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private fun refreshUrlBar() {
         val tab = activeTab ?: return
         if (urlBarFocused) return
+        updateEngineBadge()
         if (tab.showingHome) {
             binding.urlBar.setText("")
-            binding.btnLock.setImageResource(R.drawable.ic_search)
+            binding.urlBar.hint = "Search or type URL"
             return
         }
         val url = tab.currentUrl
         binding.urlBar.setText(url.removePrefix("https://").removePrefix("http://"))
-        binding.btnLock.setImageResource(
-            if (url.startsWith("https://")) R.drawable.ic_lock else R.drawable.ic_info
-        )
     }
 
     private fun updateNavButtons() {
         val wv = activeTab?.webView
-        binding.btnBack.alpha = if (wv?.canGoBack() == true) 1f else 0.4f
-        binding.btnForward.alpha = if (wv?.canGoForward() == true) 1f else 0.4f
+        binding.btnPanelForward.alpha = if (wv?.canGoForward() == true) 1f else 0.4f
     }
 
     private fun updateReloadIcon() {
-        binding.btnReload.setImageResource(if (loading) R.drawable.ic_close else R.drawable.ic_refresh)
+        binding.btnReload.visibility = if (loading) View.VISIBLE else View.GONE
+    }
+
+    private fun updateEngineBadge() {
+        binding.engineBadge.text =
+            searchEngine.label.firstOrNull()?.uppercase() ?: "?"
+    }
+
+    /** Search-engine picker card (tap the engine badge in the address bar). */
+    private fun showEnginePicker() {
+        val dialog = BottomSheetDialog(this)
+        val column = SettingsUi.column(this)
+        column.addView(SettingsUi.topBar(this, "Search Engine") { dialog.dismiss() })
+        val card = SettingsUi.card(this)
+        SearchEngine.entries.forEachIndexed { index, engine ->
+            if (index > 0) card.addView(SettingsUi.divider(this))
+            card.addView(
+                SettingsUi.radioRow(
+                    this, engine.label,
+                    subtitle = engine.domain.ifBlank { "Your own search URL" },
+                    selected = engine == searchEngine
+                ) {
+                    dialog.dismiss()
+                    if (engine == SearchEngine.CUSTOM) {
+                        showCustomEngineDialog()
+                    } else {
+                        searchEngine = engine
+                        lifecycleScope.launch {
+                            settings.set(SettingsStore.Keys.SEARCH_ENGINE, engine.id)
+                        }
+                        updateEngineBadge()
+                    }
+                }
+            )
+        }
+        column.addView(card)
+        dialog.setContentView(SettingsUi.scrollRoot(this, column))
+        dialog.show()
+    }
+
+    private fun showCustomEngineDialog() {
+        val input = EditText(this).apply {
+            hint = "https://example.com/search?q=%s"
+            setText(customSearchUrl)
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Custom search engine")
+            .setMessage("Use %s where the search text goes.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val url = input.text.toString().trim()
+                if (url.contains("%s")) {
+                    customSearchUrl = url
+                    searchEngine = SearchEngine.CUSTOM
+                    lifecycleScope.launch {
+                        settings.set(SettingsStore.Keys.CUSTOM_SEARCH_URL, url)
+                        settings.set(SettingsStore.Keys.SEARCH_ENGINE, SearchEngine.CUSTOM.id)
+                    }
+                    updateEngineBadge()
+                } else {
+                    Toast.makeText(this, "URL must contain %s", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun hideKeyboard() {
@@ -1260,7 +1416,21 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
      * live inside the page) and data: URLs, plus the optional external
      * download-manager hand-off.
      */
-    private fun downloadUrl(url: String, suggestedFilename: String?, mimeType: String?) {
+    private fun downloadUrl(
+        url: String, suggestedFilename: String?, mimeType: String?,
+        confirmed: Boolean = false
+    ) {
+        if (askBeforeDownload && !confirmed) {
+            AlertDialog.Builder(this)
+                .setTitle("Download file?")
+                .setMessage(suggestedFilename ?: url)
+                .setPositiveButton("Download") { _, _ ->
+                    downloadUrl(url, suggestedFilename, mimeType, true)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         when {
             url.startsWith("blob:") -> downloadBlob(url, suggestedFilename, mimeType)
             url.startsWith("data:") ->
@@ -1485,7 +1655,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         if (fullscreenMode) {
             fullscreenMode = false
             binding.topBar.visibility = View.VISIBLE
-            binding.bottomBar.visibility = View.VISIBLE
+            binding.controlPanel.visibility = View.VISIBLE
         }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         setSystemBarsHidden(false)
@@ -1510,7 +1680,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private fun enterFullscreenMode() {
         fullscreenMode = true
         binding.topBar.visibility = View.GONE
-        binding.bottomBar.visibility = View.GONE
+        binding.controlPanel.visibility = View.GONE
         setSystemBarsHidden(true)
         Toast.makeText(this, "Full-screen on. Press Back to exit.", Toast.LENGTH_SHORT).show()
     }
@@ -1551,9 +1721,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                 }
             }
             R.id.menu_close_dupes -> closeDuplicateTabs()
-            R.id.menu_bookmarks -> startActivity(Intent(this, BookmarksActivity::class.java))
-            R.id.menu_history -> startActivity(Intent(this, HistoryActivity::class.java))
-            R.id.menu_downloads -> startActivity(Intent(this, DownloadsActivity::class.java))
+            R.id.menu_bookmarks -> openLibrary("favorites")
+            R.id.menu_history -> openLibrary("history")
+            R.id.menu_downloads -> openLibrary("downloads")
+            R.id.menu_site_info -> showSiteInfo()
             R.id.menu_add_bookmark -> showAddBookmarkDialog()
             R.id.menu_playlist_add -> addToPlaylist()
             R.id.menu_save_offline -> savePageOffline()
@@ -2186,6 +2357,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         const val EXTRA_OPEN_PRIVATE = "mexo_open_private"
         const val EXTRA_OPEN_FILE = "mexo_open_file"
         private const val ADD_TILE_URL = "mexo://add"
+        private const val SETTINGS_TILE_URL = "mexo://settings"
         @Volatile
         private var unlockedThisProcess = false
 

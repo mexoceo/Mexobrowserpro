@@ -62,6 +62,14 @@ class SettingsStore(private val context: Context) {
         val DARKEN_WEB = booleanPreferencesKey("darken_websites")
         val EXTERNAL_DOWNLOAD = booleanPreferencesKey("external_download_manager")
         val SITE_PERMISSIONS_JSON = stringPreferencesKey("site_permissions_json")
+        // v5 additions (Quetta-style start page / privacy / downloads / lock)
+        val SHOW_LOGO = booleanPreferencesKey("show_start_logo")
+        val SHOW_SETTINGS_SHORTCUT = booleanPreferencesKey("show_settings_shortcut")
+        val WALLPAPER = stringPreferencesKey("start_wallpaper") // wave | gradient | plain | photo
+        val ASK_BEFORE_DOWNLOAD = booleanPreferencesKey("ask_before_download")
+        val STOP_APP_REDIRECTS = booleanPreferencesKey("stop_app_redirects")
+        val LOCK_INCOGNITO = booleanPreferencesKey("lock_incognito_tabs")
+        val FORCED_ZOOM = booleanPreferencesKey("forced_zoom")
     }
 
     val prefs: Flow<Preferences> = context.dataStore.data

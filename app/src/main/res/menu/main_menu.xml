@@ -8,6 +8,7 @@
         android:checkable="true"
         android:title="Pin tab" />
     <item android:id="@+id/menu_close_dupes" android:title="Close duplicate tabs" />
+    <item android:id="@+id/menu_site_info" android:title="Site info" />
     <item android:id="@+id/menu_bookmarks" android:title="Bookmarks" />
     <item android:id="@+id/menu_history" android:title="History" />
     <item android:id="@+id/menu_downloads" android:title="Downloads" />

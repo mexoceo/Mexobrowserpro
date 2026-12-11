@@ -1,67 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tabCardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="6dp"
+    android:layout_margin="5dp"
     android:background="@drawable/bg_card"
     android:orientation="vertical"
-    android:padding="10dp">
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="110dp"
-        android:background="@drawable/bg_tile">
-
-        <ImageView
-            android:id="@+id/tabThumb"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="Tab preview"
-            android:scaleType="centerCrop" />
-
-        <TextView
-            android:id="@+id/tabPrivateBadge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:background="#CC000000"
-            android:paddingStart="6dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="2dp"
-            android:text="Private"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/tabPinBadge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:background="#CC000000"
-            android:paddingStart="6dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="2dp"
-            android:text="📌 Pinned"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:visibility="gone" />
-    </FrameLayout>
+    android:padding="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <View
             android:id="@+id/tabGroupDot"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:layout_marginEnd="5dp"
             android:background="@drawable/bg_dot"
             android:visibility="gone" />
 
@@ -80,24 +37,70 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:textSize="12.5sp" />
 
         <ImageView
             android:id="@+id/tabClose"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
             android:contentDescription="Close tab"
             android:padding="5dp"
             android:src="@drawable/ic_close" />
     </LinearLayout>
 
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="150dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_tile">
+
+        <ImageView
+            android:id="@+id/tabThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Tab preview"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/tabPrivateBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="#CC000000"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:text="Private"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tabPinBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="6dp"
+            android:background="#CC000000"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:text="Pinned"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </FrameLayout>
+
     <TextView
         android:id="@+id/tabUrl"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:alpha="0.6"
+        android:layout_marginTop="5dp"
+        android:alpha="0.55"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textSize="11sp" />
+        android:textSize="10.5sp" />
 </LinearLayout>

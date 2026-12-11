@@ -64,6 +64,12 @@
         <activity
             android:name=".ui.PlaylistActivity"
             android:exported="false" />
+        <activity
+            android:name=".ui.LibraryActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.SettingsSubActivity"
+            android:exported="false" />
 
         <!-- Used to share downloaded files with other apps -->
         <provider

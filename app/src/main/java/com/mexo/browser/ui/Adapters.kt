@@ -14,7 +14,7 @@ import com.mexo.browser.data.HistoryEntry
 import java.text.DateFormat
 import java.util.Date
 
-data class SpeedDialItem(val name: String, val url: String, val custom: Boolean = false)
+data class SpeedDialItem(val name: String, val url: String, val custom: Boolean = false, val iconRes: Int = 0)
 
 class SpeedDialAdapter(
     private var items: List<SpeedDialItem>,
@@ -24,6 +24,7 @@ class SpeedDialAdapter(
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val initial: TextView = v.findViewById(R.id.dialInitial)
+        val icon: ImageView = v.findViewById(R.id.dialIcon)
         val name: TextView = v.findViewById(R.id.dialName)
     }
 
@@ -32,7 +33,15 @@ class SpeedDialAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
-        holder.initial.text = item.name.firstOrNull()?.uppercase() ?: "?"
+        if (item.iconRes != 0) {
+            holder.icon.visibility = View.VISIBLE
+            holder.icon.setImageResource(item.iconRes)
+            holder.initial.visibility = View.GONE
+        } else {
+            holder.icon.visibility = View.GONE
+            holder.initial.visibility = View.VISIBLE
+            holder.initial.text = item.name.firstOrNull()?.uppercase() ?: "?"
+        }
         holder.name.text = item.name
         holder.itemView.setOnClickListener { onClick(item) }
         holder.itemView.setOnLongClickListener { onLongClick(item); true }
@@ -103,8 +112,8 @@ class TabCardAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val tab = tabs[position]
-        holder.title.text = tab.title.ifBlank { if (tab.showingHome) "New Tab" else tab.currentUrl }
-        holder.url.text = if (tab.showingHome) "Mexo Home" else tab.currentUrl
+        holder.title.text = if (tab.showingHome) "Start Page" else tab.title.ifBlank { tab.currentUrl }
+        holder.url.text = if (tab.showingHome) "Mexo" else tab.currentUrl
         holder.privateBadge.visibility = if (tab.isPrivate) View.VISIBLE else View.GONE
         holder.pinBadge.visibility = if (tab.pinned) View.VISIBLE else View.GONE
         val groupColor = when (tab.groupTag) {
@@ -127,9 +136,11 @@ class TabCardAdapter(
         if (fav != null) holder.favicon.setImageBitmap(fav)
         else holder.favicon.setImageResource(R.drawable.ic_globe)
         val bmp: Bitmap? = tab.thumbnail
-        if (bmp != null) holder.thumb.setImageBitmap(bmp) else holder.thumb.setImageResource(R.drawable.ic_globe)
+        if (bmp != null) holder.thumb.setImageBitmap(bmp) else holder.thumb.setImageResource(R.drawable.ic_logo)
         holder.thumb.scaleType = if (bmp != null) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
-        holder.itemView.alpha = if (tab.id == activeId) 1.0f else 0.75f
+        holder.itemView.setBackgroundResource(
+            if (tab.id == activeId) R.drawable.bg_tab_card_active else R.drawable.bg_card
+        )
         holder.itemView.setOnClickListener { onSelect(tab) }
         holder.itemView.setOnLongClickListener { onLongClick(tab); true }
         holder.close.setOnClickListener { onClose(tab) }

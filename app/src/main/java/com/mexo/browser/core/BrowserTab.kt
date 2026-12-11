@@ -47,7 +47,9 @@ data class BrowserPrefs(
     val zoomControls: Boolean = true,
     val thirdPartyCookies: Boolean = false,
     val httpsUpgrade: Boolean = true,
-    val darkenWeb: Boolean = false
+    val darkenWeb: Boolean = false,
+    val stopAppRedirects: Boolean = false,
+    val forcedZoom: Boolean = false
 )
 
 class BrowserTab(
@@ -69,6 +71,7 @@ class BrowserTab(
     var errorPageActive: Boolean = false
     var favicon: Bitmap? = null
     var httpsUpgrade: Boolean = true
+    var stopAppRedirects: Boolean = false
     /** Original http:// URL when the last navigation was upgraded to https. */
     var upgradedFromUrl: String? = null
 
@@ -85,7 +88,7 @@ class BrowserTab(
             databaseEnabled = true
             loadsImagesAutomatically = true
             setSupportZoom(true)
-            builtInZoomControls = prefs.zoomControls
+            builtInZoomControls = prefs.zoomControls || prefs.forcedZoom
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -111,6 +114,7 @@ class BrowserTab(
         }
         desktopMode = prefs.desktopModeDefault
         httpsUpgrade = prefs.httpsUpgrade
+        stopAppRedirects = prefs.stopAppRedirects
         applyDarken(prefs.darkenWeb)
         applyUserAgent()
 
@@ -259,6 +263,9 @@ private class MexoWebViewClient(
         return when (scheme) {
             "http", "https", "about", "data", "blob" -> false // WebView handles it
             else -> {
+                // "Stop App Redirects": keep the user in the browser instead
+                // of letting pages bounce them into other apps.
+                if (tab.stopAppRedirects) return true
                 // tel:, mailto:, sms:, intent:, market: and other app links
                 try {
                     val intent = if (scheme == "intent") {
