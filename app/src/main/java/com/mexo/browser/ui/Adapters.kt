@@ -95,6 +95,7 @@ class TabCardAdapter(
         val privateBadge: TextView = v.findViewById(R.id.tabPrivateBadge)
         val pinBadge: TextView = v.findViewById(R.id.tabPinBadge)
         val groupDot: View = v.findViewById(R.id.tabGroupDot)
+        val favicon: ImageView = v.findViewById(R.id.tabFavicon)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
@@ -122,6 +123,9 @@ class TabCardAdapter(
         } else {
             holder.groupDot.visibility = View.GONE
         }
+        val fav = tab.favicon
+        if (fav != null) holder.favicon.setImageBitmap(fav)
+        else holder.favicon.setImageResource(R.drawable.ic_globe)
         val bmp: Bitmap? = tab.thumbnail
         if (bmp != null) holder.thumb.setImageBitmap(bmp) else holder.thumb.setImageResource(R.drawable.ic_globe)
         holder.thumb.scaleType = if (bmp != null) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE

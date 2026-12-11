@@ -17,6 +17,7 @@
     <item android:id="@+id/menu_find" android:title="Find in page" />
     <item android:id="@+id/menu_reader" android:title="Reader mode" />
     <item android:id="@+id/menu_translate" android:title="Translate page" />
+    <item android:id="@+id/menu_print" android:title="Print / Save as PDF" />
     <item android:id="@+id/menu_share" android:title="Share page" />
     <item android:id="@+id/menu_copy_url" android:title="Copy URL" />
     <item android:id="@+id/menu_qr" android:title="QR code for this page" />

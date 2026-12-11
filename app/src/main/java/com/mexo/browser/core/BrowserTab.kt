@@ -35,6 +35,7 @@ interface BrowserEvents {
     fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback)
     fun onHideCustomView()
     fun onCreateNewWindow(isDialog: Boolean): BrowserTab?
+    fun onFavicon(tab: BrowserTab, icon: Bitmap?)
 }
 
 data class BrowserPrefs(
@@ -44,7 +45,9 @@ data class BrowserPrefs(
     val doNotTrack: Boolean = false,
     val mediaAutoplay: Boolean = true,
     val zoomControls: Boolean = true,
-    val thirdPartyCookies: Boolean = false
+    val thirdPartyCookies: Boolean = false,
+    val httpsUpgrade: Boolean = true,
+    val darkenWeb: Boolean = false
 )
 
 class BrowserTab(
@@ -64,6 +67,10 @@ class BrowserTab(
     var lastErrorUrl: String? = null
     var pendingUrl: String? = null
     var errorPageActive: Boolean = false
+    var favicon: Bitmap? = null
+    var httpsUpgrade: Boolean = true
+    /** Original http:// URL when the last navigation was upgraded to https. */
+    var upgradedFromUrl: String? = null
 
     val currentUrl: String get() = webView.url ?: ""
     val title: String get() = webView.title ?: ""
@@ -91,6 +98,8 @@ class BrowserTab(
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
+            // Privacy: never let WebView store form/autofill data on disk.
+            saveFormData = false
         }
         if (isPrivate) {
             // Private tabs: no disk cache, cookies cleared when the tab closes.
@@ -101,6 +110,8 @@ class BrowserTab(
         } catch (_: Exception) {
         }
         desktopMode = prefs.desktopModeDefault
+        httpsUpgrade = prefs.httpsUpgrade
+        applyDarken(prefs.darkenWeb)
         applyUserAgent()
 
         wv.webViewClient = MexoWebViewClient(this, events)
@@ -123,6 +134,20 @@ class BrowserTab(
         webView.settings.loadWithOverviewMode = true
     }
 
+    /**
+     * "Darken websites" (enhanced dark mode): let the WebView engine darken
+     * page colours algorithmically. Available on Android 13+; older versions
+     * keep the page as-is (the Extensions night-mode module still works).
+     */
+    fun applyDarken(on: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            try {
+                webView.settings.isAlgorithmicDarkeningAllowed = on
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun applyDesktopMode(on: Boolean) {
         desktopMode = on
         applyUserAgent()
@@ -132,10 +157,18 @@ class BrowserTab(
         showingHome = false
         lastErrorUrl = null
         errorPageActive = false
+        // "Always use secure connections": upgrade http:// navigations to
+        // https:// first; the error page offers the original if it fails.
+        var url = rawUrl
+        upgradedFromUrl = null
+        if (prefs.httpsUpgrade && url.startsWith("http://")) {
+            upgradedFromUrl = url
+            url = "https://" + url.removePrefix("http://")
+        }
         if (prefs.doNotTrack) {
-            webView.loadUrl(rawUrl, mapOf("DNT" to "1"))
+            webView.loadUrl(url, mapOf("DNT" to "1"))
         } else {
-            webView.loadUrl(rawUrl)
+            webView.loadUrl(url)
         }
     }
 
@@ -155,9 +188,9 @@ class BrowserTab(
 
     companion object {
         const val MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 MexoBrowser/1.0"
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_UA =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 MexoBrowser/1.0"
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         const val HOME_URL = "mexo://home"
     }
 }
@@ -218,6 +251,11 @@ private class MexoWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url
         val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "http" && tab.httpsUpgrade && request.isForMainFrame) {
+            tab.upgradedFromUrl = uri.toString()
+            view.loadUrl("https://" + uri.toString().removePrefix("http://"))
+            return true
+        }
         return when (scheme) {
             "http", "https", "about", "data", "blob" -> false // WebView handles it
             else -> {
@@ -239,6 +277,7 @@ private class MexoWebViewClient(
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if (favicon != null) tab.favicon = favicon
         events.onPageStarted(tab, url)
     }
 
@@ -281,6 +320,11 @@ private class MexoWebChromeClient(
 
     override fun onReceivedTitle(view: WebView, title: String?) {
         events.onTitleChanged(tab, title)
+    }
+
+    override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+        tab.favicon = icon
+        events.onFavicon(tab, icon)
     }
 
     override fun onShowFileChooser(

@@ -64,6 +64,14 @@
             android:background="@drawable/bg_dot"
             android:visibility="gone" />
 
+        <ImageView
+            android:id="@+id/tabFavicon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="Site icon"
+            android:src="@drawable/ic_globe" />
+
         <TextView
             android:id="@+id/tabTitle"
             android:layout_width="0dp"

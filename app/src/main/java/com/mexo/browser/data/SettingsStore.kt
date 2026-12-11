@@ -55,6 +55,13 @@ class SettingsStore(private val context: Context) {
         val EXT_OFFLINE_PAGES = booleanPreferencesKey("ext_offline_pages")
         val OFFLINE_PAGES_JSON = stringPreferencesKey("offline_pages_json")
         val RATE_STARS = intPreferencesKey("rate_stars")
+        // v3 additions (privacy defaults + Chromium-style features)
+        val HTTPS_UPGRADE = booleanPreferencesKey("https_upgrade")
+        val BLOCK_COOKIES = booleanPreferencesKey("block_all_cookies")
+        val CLEAR_ON_EXIT = booleanPreferencesKey("clear_data_on_exit")
+        val DARKEN_WEB = booleanPreferencesKey("darken_websites")
+        val EXTERNAL_DOWNLOAD = booleanPreferencesKey("external_download_manager")
+        val SITE_PERMISSIONS_JSON = stringPreferencesKey("site_permissions_json")
     }
 
     val prefs: Flow<Preferences> = context.dataStore.data

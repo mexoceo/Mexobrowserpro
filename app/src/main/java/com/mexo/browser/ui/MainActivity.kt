@@ -52,7 +52,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.util.Base64
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.snackbar.Snackbar
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.mexo.browser.R
@@ -108,6 +112,11 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private var startupBehavior = "restore"
     private var homepageUrl = ""
     private var offlineEnabled = true
+    private var externalDownload = false
+    private var clearOnExit = false
+    private var blockCookies = false
+    /** Remembered per-site permission decisions: "origin|kind" -> allowed. */
+    private val sitePermissions = mutableMapOf<String, Boolean>()
     private var panelExpanded = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var fullscreenView: View? = null
@@ -184,14 +193,22 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             it.startsWith("http://") || it.startsWith("https://")
         }
         var restored = false
+        var restoredActive: BrowserTab? = null
         if (savedTabs.isNotBlank()) {
             try {
                 val arr = JSONArray(savedTabs)
                 for (i in 0 until arr.length()) {
-                    val url = arr.optString(i)
+                    // v3 format: objects; v2 format: plain URL strings.
+                    val obj = arr.optJSONObject(i)
+                    val url = obj?.optString("url") ?: arr.optString(i)
                     if (url.startsWith("http")) {
                         val tab = createTab(isPrivate = false, attach = false)
                         tab.pendingUrl = url
+                        if (obj != null) {
+                            tab.pinned = obj.optBoolean("pinned", false)
+                            tab.groupTag = obj.optInt("group", 0).coerceIn(0, 4)
+                            if (obj.optBoolean("active", false)) restoredActive = tab
+                        }
                         restored = true
                     }
                 }
@@ -201,7 +218,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         if (!restored) {
             createTab(isPrivate = false, attach = false)
         }
-        val first = tabs.firstOrNull()
+        val first = restoredActive ?: tabs.firstOrNull()
         if (first != null) switchTab(first)
         if (startUrl != null) {
             openInNewTab(startUrl)
@@ -238,7 +255,9 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             doNotTrack = SettingsStore.bool(p, SettingsStore.Keys.DNT, false),
             mediaAutoplay = SettingsStore.bool(p, SettingsStore.Keys.MEDIA_AUTOPLAY, true),
             zoomControls = SettingsStore.bool(p, SettingsStore.Keys.ZOOM_CONTROLS, true),
-            thirdPartyCookies = SettingsStore.bool(p, SettingsStore.Keys.THIRD_PARTY_COOKIES, false)
+            thirdPartyCookies = SettingsStore.bool(p, SettingsStore.Keys.THIRD_PARTY_COOKIES, false),
+            httpsUpgrade = SettingsStore.bool(p, SettingsStore.Keys.HTTPS_UPGRADE, true),
+            darkenWeb = SettingsStore.bool(p, SettingsStore.Keys.DARKEN_WEB, false)
         )
         searchEngine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
         customSearchUrl = SettingsStore.str(p, SettingsStore.Keys.CUSTOM_SEARCH_URL, "")
@@ -252,6 +271,26 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         startupBehavior = SettingsStore.str(p, SettingsStore.Keys.STARTUP_BEHAVIOR, "restore")
         homepageUrl = SettingsStore.str(p, SettingsStore.Keys.HOMEPAGE_URL, "")
         offlineEnabled = SettingsStore.bool(p, SettingsStore.Keys.EXT_OFFLINE_PAGES, true)
+        externalDownload = SettingsStore.bool(p, SettingsStore.Keys.EXTERNAL_DOWNLOAD, false)
+        clearOnExit = SettingsStore.bool(p, SettingsStore.Keys.CLEAR_ON_EXIT, false)
+        blockCookies = SettingsStore.bool(p, SettingsStore.Keys.BLOCK_COOKIES, false)
+        try {
+            CookieManager.getInstance().setAcceptCookie(!blockCookies)
+        } catch (_: Exception) {
+        }
+        sitePermissions.clear()
+        val permJson = SettingsStore.str(p, SettingsStore.Keys.SITE_PERMISSIONS_JSON, "")
+        if (permJson.isNotBlank()) {
+            try {
+                val obj = JSONObject(permJson)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    sitePermissions[k] = obj.optBoolean(k)
+                }
+            } catch (_: Exception) {
+            }
+        }
         AdBlocker.enabled = SettingsStore.bool(p, SettingsStore.Keys.AD_BLOCK, true)
         AdBlocker.trackerProtection = SettingsStore.bool(p, SettingsStore.Keys.TRACKER_PROTECTION, true)
         AdBlocker.whitelist = p[SettingsStore.Keys.WHITELIST] ?: emptySet()
@@ -272,6 +311,8 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                         t.webView.settings.builtInZoomControls = prefs.zoomControls
                         CookieManager.getInstance()
                             .setAcceptThirdPartyCookies(t.webView, prefs.thirdPartyCookies)
+                        t.httpsUpgrade = prefs.httpsUpgrade
+                        t.applyDarken(prefs.darkenWeb)
                     } catch (_: Exception) {
                     }
                 }
@@ -777,6 +818,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             Toast.makeText(this, "Tab is pinned. Unpin it first (long-press the tab card).", Toast.LENGTH_SHORT).show()
             return
         }
+        // Remember enough to offer "Undo" like desktop Chromium does.
+        val closedUrl = tab.pendingUrl ?: tab.currentUrl
+        val closedPrivate = tab.isPrivate
+        val closedGroup = tab.groupTag
         val wasActive = tab == activeTab
         val idx = tabs.indexOf(tab)
         tabs.remove(tab)
@@ -787,6 +832,16 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             switchTab(tabs[minOf(idx, tabs.size - 1)])
         }
         updateTabCount()
+        if (closedUrl.startsWith("http")) {
+            Snackbar.make(binding.root, "Tab closed", Snackbar.LENGTH_LONG)
+                .setAction("Undo") {
+                    val reopened = createTab(isPrivate = closedPrivate, attach = false)
+                    reopened.groupTag = closedGroup
+                    switchTab(reopened)
+                    loadInActiveTab(closedUrl)
+                }
+                .show()
+        }
     }
 
     private fun closeAllTabs() {
@@ -1099,6 +1154,11 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         updateReloadIcon()
     }
 
+    override fun onFavicon(tab: BrowserTab, icon: Bitmap?) {
+        // Stored on the tab; shown on tab cards in the tabs sheet.
+        if (icon != null) tab.favicon = icon
+    }
+
     override fun onTitleChanged(tab: BrowserTab, title: String?) {
         // Tab cards read the title live from the WebView; nothing else needed.
     }
@@ -1152,6 +1212,15 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         tab.lastErrorUrl = url
         tab.showingHome = false
         val safeUrl = url.replace("\"", "%22")
+        val httpFallback = tab.upgradedFromUrl?.takeIf { it != url }
+        val fallbackHtml = if (httpFallback != null) {
+            "<br><a href=\"" + httpFallback.replace("\"", "%22") +
+                "\" style=\"background:#444\">Open original HTTP site</a>"
+        } else ""
+        val upgradeNote = if (httpFallback != null) {
+            "<p>Mexo Browser tried the secure (HTTPS) version first.</p>"
+        } else ""
+
         val html = """
             <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
             <style>body{font-family:sans-serif;background:#121212;color:#eee;text-align:center;padding:48px 24px}
@@ -1159,7 +1228,8 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             a{display:inline-block;margin-top:20px;background:#E84393;color:#fff;padding:12px 28px;
             border-radius:24px;text-decoration:none;font-weight:600}</style></head>
             <body><h1>⚠</h1><h2>Page couldn't load</h2><p>$description</p><p>$url</p>
-            <a href="$safeUrl">Retry</a></body></html>
+            $upgradeNote
+            <a href="$safeUrl">Retry</a>$fallbackHtml</body></html>
         """.trimIndent()
         tab.webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
         if (tab == activeTab) {
@@ -1181,10 +1251,102 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         ) {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 42)
         }
-        DownloadHelper.enqueue(
-            this, url, suggestedFilename, mimeType,
-            activeTab?.webView?.settings?.userAgentString, downloadNotify
-        )
+        downloadUrl(url, suggestedFilename, mimeType)
+    }
+
+    /**
+     * One download path for every trigger (page download, long-press link or
+     * image). Handles the cases DownloadManager cannot: blob: URLs (bytes
+     * live inside the page) and data: URLs, plus the optional external
+     * download-manager hand-off.
+     */
+    private fun downloadUrl(url: String, suggestedFilename: String?, mimeType: String?) {
+        when {
+            url.startsWith("blob:") -> downloadBlob(url, suggestedFilename, mimeType)
+            url.startsWith("data:") ->
+                DownloadHelper.saveDataUrl(this, url, suggestedFilename)
+            externalDownload -> {
+                try {
+                    startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                            "Download with"
+                        )
+                    )
+                } catch (_: Exception) {
+                    Toast.makeText(this, "No download app found", Toast.LENGTH_SHORT).show()
+                }
+            }
+            else -> DownloadHelper.enqueue(
+                this, url, suggestedFilename, mimeType,
+                activeTab?.webView?.settings?.userAgentString, downloadNotify
+            )
+        }
+    }
+
+    /**
+     * Reads a blob: URL inside the page and saves the bytes. Uses a one-shot
+     * script evaluation (no permanent JavaScript bridge is exposed to pages).
+     */
+    private fun downloadBlob(url: String, suggestedFilename: String?, mimeType: String?) {
+        val wv = activeTab?.webView
+        if (wv == null) {
+            Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Preparing download…", Toast.LENGTH_SHORT).show()
+        val safeUrl = url.replace("\\", "\\\\").replace("'", "\\'")
+        val script = """
+            (function() {
+              return fetch('$safeUrl')
+                .then(function(r) { return r.blob(); })
+                .then(function(b) {
+                  return new Promise(function(resolve) {
+                    var reader = new FileReader();
+                    reader.onloadend = function() {
+                      resolve(JSON.stringify({type: b.type, data: reader.result}));
+                    };
+                    reader.onerror = function() { resolve(''); };
+                    reader.readAsDataURL(b);
+                  });
+                })
+                .catch(function() { return ''; });
+            })()
+        """.trimIndent()
+        wv.evaluateJavascript(script) { result ->
+            try {
+                if (result.isNullOrBlank() || result == "null" || result == "\"\"") {
+                    Toast.makeText(this, "Download failed", Toast.LENGTH_LONG).show()
+                    return@evaluateJavascript
+                }
+                val decoded = JSONArray("[$result]").getString(0)
+                if (decoded.isBlank()) {
+                    Toast.makeText(this, "Download failed", Toast.LENGTH_LONG).show()
+                    return@evaluateJavascript
+                }
+                val obj = JSONObject(decoded)
+                val dataUrl = obj.optString("data")
+                val type = obj.optString("type").ifBlank { mimeType ?: "application/octet-stream" }
+                val base64 = dataUrl.substringAfter("base64,", "")
+                if (base64.isBlank()) {
+                    Toast.makeText(this, "Download failed", Toast.LENGTH_LONG).show()
+                    return@evaluateJavascript
+                }
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                if (bytes.size > DownloadHelper.MAX_INLINE_BYTES) {
+                    Toast.makeText(
+                        this, "File is too large to download this way", Toast.LENGTH_LONG
+                    ).show()
+                    return@evaluateJavascript
+                }
+                val name = suggestedFilename?.takeIf { it.isNotBlank() }
+                    ?: ("download_${System.currentTimeMillis()}." +
+                        type.substringAfter('/', "bin").substringBefore(';'))
+                DownloadHelper.saveBytes(this, name, type, bytes)
+            } catch (_: Exception) {
+                Toast.makeText(this, "Download failed", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onFileChooser(
@@ -1202,30 +1364,64 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         }
     }
 
+    private fun rememberPermission(origin: String, kind: String, allowed: Boolean) {
+        sitePermissions["$origin|$kind"] = allowed
+        val obj = JSONObject()
+        sitePermissions.forEach { (k, v) -> obj.put(k, v) }
+        lifecycleScope.launch {
+            settings.set(SettingsStore.Keys.SITE_PERMISSIONS_JSON, obj.toString())
+        }
+    }
+
     override fun onPermissionRequest(request: PermissionRequest) {
-        val resources = request.resources.joinToString(", ") {
+        val origin = request.origin?.toString() ?: ""
+        val kinds = request.resources.map {
             when (it) {
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "Camera"
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "Microphone"
-                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> "Protected media"
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "camera"
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "microphone"
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> "media"
                 else -> it
             }
         }
+        // Apply a remembered decision without asking again.
+        val remembered = kinds.map { sitePermissions["$origin|$it"] }
+        if (remembered.all { it != null }) {
+            if (remembered.all { it == true }) request.grant(request.resources) else request.deny()
+            return
+        }
+        val resources = kinds.joinToString(", ") { it.replaceFirstChar { c -> c.uppercase() } }
         AlertDialog.Builder(this)
             .setTitle("Site permission")
-            .setMessage("${request.origin} wants to use: $resources")
-            .setPositiveButton("Allow") { _, _ -> request.grant(request.resources) }
-            .setNegativeButton("Deny") { _, _ -> request.deny() }
+            .setMessage("$origin wants to use: $resources\n\nMexo Browser will remember your choice for this site.")
+            .setPositiveButton("Allow") { _, _ ->
+                kinds.forEach { rememberPermission(origin, it, true) }
+                request.grant(request.resources)
+            }
+            .setNegativeButton("Deny") { _, _ ->
+                kinds.forEach { rememberPermission(origin, it, false) }
+                request.deny()
+            }
             .setOnCancelListener { request.deny() }
             .show()
     }
 
     override fun onGeolocationPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+        val remembered = sitePermissions["$origin|location"]
+        if (remembered != null) {
+            callback.invoke(origin, remembered, false)
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("Location permission")
-            .setMessage("$origin wants to know your location")
-            .setPositiveButton("Allow") { _, _ -> callback.invoke(origin, true, false) }
-            .setNegativeButton("Deny") { _, _ -> callback.invoke(origin, false, false) }
+            .setMessage("$origin wants to know your location\n\nMexo Browser will remember your choice for this site.")
+            .setPositiveButton("Allow") { _, _ ->
+                rememberPermission(origin, "location", true)
+                callback.invoke(origin, true, false)
+            }
+            .setNegativeButton("Deny") { _, _ ->
+                rememberPermission(origin, "location", false)
+                callback.invoke(origin, false, false)
+            }
             .setOnCancelListener { callback.invoke(origin, false, false) }
             .show()
     }
@@ -1363,6 +1559,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             R.id.menu_save_offline -> savePageOffline()
             R.id.menu_find -> showFindBar()
             R.id.menu_reader -> showReaderMode()
+            R.id.menu_print -> printPage()
             R.id.menu_translate -> {
                 if (url.startsWith("http")) {
                     openInNewTab(
@@ -1402,6 +1599,23 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             else -> return false
         }
         return true
+    }
+
+    /** Prints the current page (or saves it as PDF) via Android's print service. */
+    private fun printPage() {
+        val tab = activeTab
+        if (tab == null || tab.showingHome) {
+            Toast.makeText(this, "Open a website first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+            val jobName = tab.title.ifBlank { "Mexo Browser page" }
+            val adapter = tab.webView.createPrintDocumentAdapter(jobName)
+            printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+        } catch (_: Exception) {
+            Toast.makeText(this, "Printing is not available", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun toggleAdBlockForSite() {
@@ -1520,11 +1734,51 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         if (tab.showingHome) return
         val url = tab.currentUrl
         val secure = url.startsWith("https://")
-        AlertDialog.Builder(this)
+        val host = try {
+            Uri.parse(url).host
+        } catch (_: Exception) {
+            null
+        }
+        val origin = try {
+            val u = Uri.parse(url)
+            if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else ""
+        } catch (_: Exception) {
+            ""
+        }
+        val permLines = listOf("camera", "microphone", "location").mapNotNull { kind ->
+            sitePermissions["$origin|$kind"]?.let { allowed ->
+                "${kind.replaceFirstChar { it.uppercase() }}: ${if (allowed) "Allowed" else "Blocked"}"
+            }
+        }
+        val adLine = when {
+            !AdBlocker.enabled -> "Ad blocking: off"
+            AdBlocker.isWhitelisted(host) -> "Ad blocking: paused for this site"
+            else -> "Ad blocking: on for this site"
+        }
+        val message = buildString {
+            append(url)
+            append("\n\n").append(adLine)
+            if (permLines.isNotEmpty()) {
+                append("\n").append(permLines.joinToString("\n"))
+            }
+            if (tab.isPrivate) append("\nPrivate tab: history is not saved")
+        }
+        val builder = AlertDialog.Builder(this)
             .setTitle(if (secure) "Connection is secure (HTTPS)" else "Connection is not secure (HTTP)")
-            .setMessage(url)
+            .setMessage(message)
             .setPositiveButton("OK", null)
-            .show()
+        if (permLines.isNotEmpty()) {
+            builder.setNeutralButton("Reset site permissions") { _, _ ->
+                sitePermissions.keys.removeAll { it.startsWith("$origin|") }
+                val obj = JSONObject()
+                sitePermissions.forEach { (k, v) -> obj.put(k, v) }
+                lifecycleScope.launch {
+                    settings.set(SettingsStore.Keys.SITE_PERMISSIONS_JSON, obj.toString())
+                }
+                Toast.makeText(this, "Site permissions reset", Toast.LENGTH_SHORT).show()
+            }
+        }
+        builder.show()
     }
 
     private fun showAddBookmarkDialog(prefillUrl: String? = null, prefillTitle: String? = null) {
@@ -1719,18 +1973,24 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun showLinkMenu(url: String) {
-        val items = arrayOf("Open in new tab", "Download link", "Copy link", "Share link")
+        val items = arrayOf(
+            "Open in new tab", "Open in private tab", "Download link", "Copy link", "Share link"
+        )
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> openInNewTab(url)
-                    1 -> DownloadHelper.enqueue(this, url, null, null, activeTab?.webView?.settings?.userAgentString, downloadNotify)
-                    2 -> {
+                    1 -> {
+                        createTab(isPrivate = true)
+                        loadInActiveTab(url)
+                    }
+                    2 -> downloadUrl(url, null, null)
+                    3 -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Link", url))
                         Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
                     }
-                    3 -> startActivity(
+                    4 -> startActivity(
                         Intent.createChooser(
                             Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url)
@@ -1743,17 +2003,26 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun showImageMenu(url: String) {
-        val items = arrayOf("Download image", "Open image in new tab", "Copy image link")
+        val items = arrayOf(
+            "Download image", "Open image in new tab", "Copy image link", "Share image link"
+        )
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> DownloadHelper.enqueue(this, url, null, null, activeTab?.webView?.settings?.userAgentString, downloadNotify)
+                    0 -> downloadUrl(url, null, null)
                     1 -> openInNewTab(url)
                     2 -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Image link", url))
                         Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
                     }
+                    3 -> startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url)
+                            }, "Share image link"
+                        )
+                    )
                 }
             }
             .show()
@@ -1822,14 +2091,23 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     override fun onPause() {
         super.onPause()
         captureThumbnail(activeTab)
-        // Save open (non-private) tabs for session restore.
-        val urls = tabs.filter { !it.isPrivate && !it.showingHome }
-            .map { it.currentUrl }
-            .filter { it.startsWith("http") }
-        val activeUrl = activeTab?.currentUrl
-        val ordered = if (activeUrl != null && urls.contains(activeUrl)) {
-            listOf(activeUrl) + urls.filter { it != activeUrl }
-        } else urls
+        // Save open (non-private) tabs for session restore, keeping tab
+        // order, pinned state, group tag and which tab was active.
+        val savedArr = JSONArray()
+        tabs.filter { !it.isPrivate && !it.showingHome }
+            .forEach { t ->
+                val u = t.pendingUrl ?: t.currentUrl
+                if (u.startsWith("http")) {
+                    savedArr.put(
+                        JSONObject()
+                            .put("url", u)
+                            .put("pinned", t.pinned)
+                            .put("group", t.groupTag)
+                            .put("active", t == activeTab)
+                    )
+                }
+            }
+        val ordered = savedArr
         val adsToFlush = pendingBlocked
         val trackersToFlush = pendingTrackers
         pendingBlocked = 0
@@ -1840,7 +2118,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             copy
         }
         lifecycleScope.launch {
-            settings.set(SettingsStore.Keys.SAVED_TABS, JSONArray(ordered).toString())
+            settings.set(SettingsStore.Keys.SAVED_TABS, ordered.toString())
             if (adsToFlush + trackersToFlush > 0) {
                 settings.addBlocked(adsToFlush + trackersToFlush)
             }
@@ -1887,6 +2165,20 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
 
     override fun onDestroy() {
         tabs.forEach { it.destroy() }
+        if (clearOnExit && isFinishing) {
+            // "Clear browsing data on exit": cookies, cache and site storage
+            // go; bookmarks stay. History is cleared through the view model.
+            try {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+                val throwaway = WebView(this)
+                throwaway.clearCache(true)
+                throwaway.destroy()
+            } catch (_: Exception) {
+            }
+            viewModel.clearHistory()
+        }
         super.onDestroy()
     }
 

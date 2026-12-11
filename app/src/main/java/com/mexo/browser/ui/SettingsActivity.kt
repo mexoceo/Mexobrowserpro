@@ -93,6 +93,7 @@ class SettingsActivity : AppCompatActivity() {
         buildGeneral(p)
         buildPrivacy(p)
         buildAbout(p)
+        buildDeveloper(p)
         buildAdvanced(p)
     }
 
@@ -144,7 +145,55 @@ class SettingsActivity : AppCompatActivity() {
                 SettingsStore.bool(p, SettingsStore.Keys.BIOMETRIC_LOCK, false)
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.BIOMETRIC_LOCK, on) } })
         card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.switchRow(
+                this, "Always use secure connections",
+                "Upgrade http:// sites to https:// automatically",
+                SettingsStore.bool(p, SettingsStore.Keys.HTTPS_UPGRADE, true)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.HTTPS_UPGRADE, on) } })
+        card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.switchRow(
+                this, "Block all cookies",
+                "Sites cannot save cookies; some logins may not work",
+                SettingsStore.bool(p, SettingsStore.Keys.BLOCK_COOKIES, false)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.BLOCK_COOKIES, on) } })
+        card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.switchRow(
+                this, "Clear browsing data on exit",
+                "Cookies, cache, site data and history are cleared when you close the app",
+                SettingsStore.bool(p, SettingsStore.Keys.CLEAR_ON_EXIT, false)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.CLEAR_ON_EXIT, on) } })
+        card.addView(SettingsUi.divider(this))
         card.addView(SettingsUi.row(this, "Manage Personal Data", "Clear data, whitelist, reset") { showPersonalDataDialog(p) })
+        container.addView(card)
+    }
+
+    private fun buildDeveloper(p: Preferences) {
+        container.addView(SettingsUi.sectionHeader(this, "Developer"))
+        val card = SettingsUi.card(this)
+        card.addView(
+            SettingsUi.row(
+                this, "Developer on Telegram",
+                "Updates, feedback and support",
+                value = "@mexopro"
+            ) {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/mexopro"))
+                    )
+                } catch (_: Exception) {
+                    toast("Could not open Telegram link")
+                }
+            })
+        card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.row(
+                this, "Mexo Browser",
+                "Made by Mexo",
+                value = "v${BuildConfig.VERSION_NAME}"
+            ) { showAboutDialog() })
         container.addView(card)
     }
 
@@ -209,14 +258,8 @@ class SettingsActivity : AppCompatActivity() {
                 SettingsStore.bool(p, SettingsStore.Keys.DESKTOP_DEFAULT, false)
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.DESKTOP_DEFAULT, on) } })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Website permissions", "Camera, mic and location are asked per site while browsing; manage app permissions here") {
-            try {
-                startActivity(
-                    Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                )
-            } catch (_: Exception) {
-                toast("App settings not available")
-            }
+        card.addView(SettingsUi.row(this, "Website permissions", "Camera, mic and location choices are remembered per site") {
+            showWebsitePermissionsDialog()
         })
         card.addView(SettingsUi.divider(this))
         card.addView(SettingsUi.row(this, "Filter management", "Update EasyList / EasyPrivacy") {
@@ -281,7 +324,8 @@ class SettingsActivity : AppCompatActivity() {
             "Accent colour: ${accent.replaceFirstChar { it.uppercase() }}",
             "Website text size: $zoom%",
             "Address bar position: ${if (SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, false)) "Bottom" else "Top"}",
-            "Homepage wallpaper: ${if (SettingsStore.str(p, SettingsStore.Keys.HOME_BG_URI, "").isBlank()) "None" else "Custom photo"}"
+            "Homepage wallpaper: ${if (SettingsStore.str(p, SettingsStore.Keys.HOME_BG_URI, "").isBlank()) "None" else "Custom photo"}",
+            "Darken websites: ${if (SettingsStore.bool(p, SettingsStore.Keys.DARKEN_WEB, false)) "ON" else "OFF"} (Android 13+)"
         )
         AlertDialog.Builder(this)
             .setTitle("Appearance")
@@ -295,6 +339,10 @@ class SettingsActivity : AppCompatActivity() {
                         setAndRebuild { settings.set(SettingsStore.Keys.ADDRESS_AT_BOTTOM, !now) }
                     }
                     4 -> showWallpaperDialog(p)
+                    5 -> {
+                        val now = SettingsStore.bool(p, SettingsStore.Keys.DARKEN_WEB, false)
+                        setAndRebuild { settings.set(SettingsStore.Keys.DARKEN_WEB, !now) }
+                    }
                 }
             }
             .setNegativeButton("Close", null)
@@ -421,8 +469,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showDownloadDialog(p: Preferences) {
         val notify = SettingsStore.bool(p, SettingsStore.Keys.DOWNLOAD_NOTIFY, true)
+        val external = SettingsStore.bool(p, SettingsStore.Keys.EXTERNAL_DOWNLOAD, false)
         val items = arrayOf(
             "Download notifications: ${if (notify) "ON" else "OFF"}",
+            "External download manager: ${if (external) "ON" else "OFF"}",
             "Open Downloads",
             "Files go to: Download/MexoBrowser (Android DownloadManager folder)"
         )
@@ -431,7 +481,8 @@ class SettingsActivity : AppCompatActivity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> setAndRebuild { settings.set(SettingsStore.Keys.DOWNLOAD_NOTIFY, !notify) }
-                    1 -> startActivity(Intent(this, DownloadsActivity::class.java))
+                    1 -> setAndRebuild { settings.set(SettingsStore.Keys.EXTERNAL_DOWNLOAD, !external) }
+                    2 -> startActivity(Intent(this, DownloadsActivity::class.java))
                     else -> Unit
                 }
             }
@@ -597,6 +648,35 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent.createChooser(send, "Send feedback"))
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWebsitePermissionsDialog() {
+        val items = arrayOf(
+            "Clear remembered site permissions",
+            "Manage app permissions (Android settings)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Website permissions")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> setAndRebuild {
+                        settings.set(SettingsStore.Keys.SITE_PERMISSIONS_JSON, "")
+                        toast("Remembered site permissions cleared")
+                    }
+                    1 -> try {
+                        startActivity(
+                            Intent(
+                                AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    } catch (_: Exception) {
+                        toast("App settings not available")
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
