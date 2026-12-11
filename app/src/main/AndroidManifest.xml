@@ -24,9 +24,10 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="true"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -53,6 +54,15 @@
             android:exported="false" />
         <activity
             android:name=".ui.SettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.PrivacyGuardActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.ExtensionsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.PlaylistActivity"
             android:exported="false" />
 
         <!-- Used to share downloaded files with other apps -->
