@@ -38,6 +38,23 @@ class SettingsStore(private val context: Context) {
         val SPEED_DIAL = stringPreferencesKey("speed_dial_json")
         val SAVED_TABS = stringPreferencesKey("saved_tabs_json")
         val DOWNLOAD_NOTIFY = booleanPreferencesKey("download_notify")
+        // v2 additions
+        val TRACKER_PROTECTION = booleanPreferencesKey("tracker_protection")
+        val THIRD_PARTY_COOKIES = booleanPreferencesKey("third_party_cookies")
+        val STATS_JSON = stringPreferencesKey("block_stats_json")
+        val TRACKERS_BLOCKED = longPreferencesKey("trackers_blocked")
+        val FILTER_META_JSON = stringPreferencesKey("filter_meta_json")
+        val STARTUP_BEHAVIOR = stringPreferencesKey("startup_behavior") // restore | home
+        val HOMEPAGE_URL = stringPreferencesKey("homepage_url")
+        val ACCENT = stringPreferencesKey("accent_color") // pink | purple | blue | green | orange
+        val MEDIA_AUTOPLAY = booleanPreferencesKey("media_autoplay")
+        val FS_ORIENTATION = stringPreferencesKey("fullscreen_orientation") // sensor | landscape | portrait
+        val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
+        val ZOOM_CONTROLS = booleanPreferencesKey("zoom_controls")
+        val EXT_NIGHT_MODE = booleanPreferencesKey("ext_night_mode")
+        val EXT_OFFLINE_PAGES = booleanPreferencesKey("ext_offline_pages")
+        val OFFLINE_PAGES_JSON = stringPreferencesKey("offline_pages_json")
+        val RATE_STARS = intPreferencesKey("rate_stars")
     }
 
     val prefs: Flow<Preferences> = context.dataStore.data
@@ -51,6 +68,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun set(key: Preferences.Key<Int>, value: Int) {
+        context.dataStore.edit { it[key] = value }
+    }
+
+    suspend fun set(key: Preferences.Key<Long>, value: Long) {
         context.dataStore.edit { it[key] = value }
     }
 
