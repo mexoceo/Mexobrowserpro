@@ -2,7 +2,8 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/app_bg">
 
     <LinearLayout
         android:id="@+id/mainColumn"
@@ -15,6 +16,7 @@
             android:id="@+id/topBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@color/bar_bg"
             android:orientation="vertical">
 
             <LinearLayout
@@ -38,7 +40,7 @@
                 <EditText
                     android:id="@+id/urlBar"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="46dp"
                     android:layout_marginStart="2dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_url_bar"
@@ -142,8 +144,8 @@
                         </LinearLayout>
 
                         <ImageView
-                            android:layout_width="76dp"
-                            android:layout_height="76dp"
+                            android:layout_width="64dp"
+                            android:layout_height="64dp"
                             android:layout_gravity="center_horizontal"
                             android:contentDescription="Mexo Browser logo"
                             android:src="@drawable/ic_logo" />
@@ -155,7 +157,7 @@
                             android:layout_marginTop="10dp"
                             android:letterSpacing="0.08"
                             android:text="MEXO"
-                            android:textSize="34sp"
+                            android:textSize="30sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -172,8 +174,9 @@
                             android:layout_height="wrap_content"
                             android:layout_gravity="center_horizontal"
                             android:alpha="0.65"
+                            android:layout_marginTop="4dp"
                             android:text="Fast • Private • No ads"
-                            android:textSize="13sp" />
+                            android:textSize="12sp" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -185,7 +188,7 @@
                             <EditText
                                 android:id="@+id/homeSearch"
                                 android:layout_width="0dp"
-                                android:layout_height="52dp"
+                                android:layout_height="54dp"
                                 android:layout_weight="1"
                                 android:background="@drawable/bg_url_bar"
                                 android:hint="Search the web"
@@ -199,8 +202,9 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnHomeGo"
                                 android:layout_width="wrap_content"
-                                android:layout_height="52dp"
+                                android:layout_height="54dp"
                                 android:layout_marginStart="8dp"
+                                app:cornerRadius="27dp"
                                 android:text="Go" />
                         </LinearLayout>
 
@@ -208,8 +212,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="26dp"
-                            android:text="Shortcuts"
-                            android:textSize="15sp"
+                            android:alpha="0.55"
+                            android:text="SHORTCUTS"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
 
                         <androidx.recyclerview.widget.RecyclerView
@@ -224,8 +229,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="24dp"
-                            android:text="Recently visited"
-                            android:textSize="15sp"
+                            android:alpha="0.55"
+                            android:text="RECENTLY VISITED"
+                            android:textSize="12sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
 
@@ -242,8 +248,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="24dp"
-                            android:text="Trending news"
-                            android:textSize="15sp"
+                            android:alpha="0.55"
+                            android:text="TRENDING NEWS"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
 
                         <androidx.recyclerview.widget.RecyclerView
@@ -366,7 +373,7 @@
                             android:id="@+id/btnPanelFavorites"
                             android:layout_width="56dp"
                             android:layout_height="56dp"
-                            android:background="@drawable/bg_card"
+                            android:background="@drawable/bg_tile"
                             android:contentDescription="Favorites"
                             android:padding="14dp"
                             android:src="@drawable/ic_heart" />
@@ -390,7 +397,7 @@
                             android:id="@+id/btnPanelHistory"
                             android:layout_width="56dp"
                             android:layout_height="56dp"
-                            android:background="@drawable/bg_card"
+                            android:background="@drawable/bg_tile"
                             android:contentDescription="History"
                             android:padding="14dp"
                             android:src="@drawable/ic_clock" />
@@ -414,7 +421,7 @@
                             android:id="@+id/btnPanelDownloads"
                             android:layout_width="56dp"
                             android:layout_height="56dp"
-                            android:background="@drawable/bg_card"
+                            android:background="@drawable/bg_tile"
                             android:contentDescription="Downloads"
                             android:padding="14dp"
                             android:src="@drawable/ic_download" />
@@ -438,7 +445,7 @@
                             android:id="@+id/btnPanelPlaylist"
                             android:layout_width="56dp"
                             android:layout_height="56dp"
-                            android:background="@drawable/bg_card"
+                            android:background="@drawable/bg_tile"
                             android:contentDescription="Playlist"
                             android:padding="14dp"
                             android:src="@drawable/ic_playlist" />
@@ -457,6 +464,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    app:cornerRadius="16dp"
                     android:text="Set Mexo as Default Browser" />
 
                 <LinearLayout
@@ -564,7 +572,9 @@
         <LinearLayout
             android:id="@+id/bottomBar"
             android:layout_width="match_parent"
-            android:layout_height="58dp"
+            android:layout_height="60dp"
+            android:background="@color/bar_bg"
+            android:elevation="8dp"
             android:orientation="horizontal"
             android:paddingTop="4dp">
 

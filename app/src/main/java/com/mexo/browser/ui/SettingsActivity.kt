@@ -21,6 +21,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.lifecycleScope
 import com.mexo.browser.BuildConfig
+import com.mexo.browser.R
 import com.mexo.browser.data.SearchEngine
 import com.mexo.browser.data.SettingsStore
 import com.mexo.browser.databinding.ActivitySettingsBinding
@@ -101,31 +102,31 @@ class SettingsActivity : AppCompatActivity() {
         container.addView(SettingsUi.sectionHeader(this, "General"))
         val card = SettingsUi.card(this)
         val engine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
-        card.addView(SettingsUi.row(this, "Search Engine", value = engine.label) { showSearchEngineDialog(p) })
+        card.addView(SettingsUi.row(this, "Search Engine", value = engine.label, icon = R.drawable.ic_search) { showSearchEngineDialog(p) })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Appearance", "Theme, accent colour, text size, wallpaper") { showAppearanceDialog(p) })
+        card.addView(SettingsUi.row(this, "Appearance", "Theme, accent colour, text size, wallpaper", icon = R.drawable.ic_sliders) { showAppearanceDialog(p) })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Extensions", "Built-in modules", value = "Beta") {
+        card.addView(SettingsUi.row(this, "Extensions", "Built-in modules", value = "Beta", icon = R.drawable.ic_puzzle) {
             startActivity(Intent(this, ExtensionsActivity::class.java))
         })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Video Options", "Autoplay, full-screen, picture-in-picture") { showVideoDialog(p) })
+        card.addView(SettingsUi.row(this, "Video Options", "Autoplay, full-screen, picture-in-picture", icon = R.drawable.ic_playlist) { showVideoDialog(p) })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Download Settings") { showDownloadDialog(p) })
+        card.addView(SettingsUi.row(this, "Download Settings", icon = R.drawable.ic_download) { showDownloadDialog(p) })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Accessibility", "Text size and zoom") { showAccessibilityDialog(p) })
+        card.addView(SettingsUi.row(this, "Accessibility", "Text size and zoom", icon = R.drawable.ic_info) { showAccessibilityDialog(p) })
         card.addView(SettingsUi.divider(this))
         val homepage = SettingsStore.str(p, SettingsStore.Keys.HOMEPAGE_URL, "")
         card.addView(
             SettingsUi.row(
-                this, "Homepage",
+                this, "Homepage", icon = R.drawable.ic_home,
                 value = if (homepage.isBlank()) "Mexo Home" else "Custom"
             ) { showHomepageDialog(p) })
         card.addView(SettingsUi.divider(this))
         val startup = SettingsStore.str(p, SettingsStore.Keys.STARTUP_BEHAVIOR, "restore")
         card.addView(
             SettingsUi.row(
-                this, "Startup",
+                this, "Startup", icon = R.drawable.ic_refresh,
                 value = if (startup == "home") "Homepage" else "Restore tabs"
             ) { showStartupDialog(p) })
         container.addView(card)
@@ -134,7 +135,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun buildPrivacy(p: Preferences) {
         container.addView(SettingsUi.sectionHeader(this, "Privacy & Security"))
         val card = SettingsUi.card(this)
-        card.addView(SettingsUi.row(this, "Privacy Guard", "Ad blocker, trackers, statistics, filter lists") {
+        card.addView(SettingsUi.row(this, "Privacy Guard", "Ad blocker, trackers, statistics, filter lists", icon = R.drawable.ic_shield) {
             startActivity(Intent(this, PrivacyGuardActivity::class.java))
         })
         card.addView(SettingsUi.divider(this))
@@ -142,31 +143,31 @@ class SettingsActivity : AppCompatActivity() {
             SettingsUi.switchRow(
                 this, "Lock Access",
                 "Ask for fingerprint / device unlock when the app opens",
-                SettingsStore.bool(p, SettingsStore.Keys.BIOMETRIC_LOCK, false)
+                SettingsStore.bool(p, SettingsStore.Keys.BIOMETRIC_LOCK, false), icon = R.drawable.ic_lock
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.BIOMETRIC_LOCK, on) } })
         card.addView(SettingsUi.divider(this))
         card.addView(
             SettingsUi.switchRow(
                 this, "Always use secure connections",
                 "Upgrade http:// sites to https:// automatically",
-                SettingsStore.bool(p, SettingsStore.Keys.HTTPS_UPGRADE, true)
+                SettingsStore.bool(p, SettingsStore.Keys.HTTPS_UPGRADE, true), icon = R.drawable.ic_globe
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.HTTPS_UPGRADE, on) } })
         card.addView(SettingsUi.divider(this))
         card.addView(
             SettingsUi.switchRow(
                 this, "Block all cookies",
                 "Sites cannot save cookies; some logins may not work",
-                SettingsStore.bool(p, SettingsStore.Keys.BLOCK_COOKIES, false)
+                SettingsStore.bool(p, SettingsStore.Keys.BLOCK_COOKIES, false), icon = R.drawable.ic_close
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.BLOCK_COOKIES, on) } })
         card.addView(SettingsUi.divider(this))
         card.addView(
             SettingsUi.switchRow(
                 this, "Clear browsing data on exit",
                 "Cookies, cache, site data and history are cleared when you close the app",
-                SettingsStore.bool(p, SettingsStore.Keys.CLEAR_ON_EXIT, false)
+                SettingsStore.bool(p, SettingsStore.Keys.CLEAR_ON_EXIT, false), icon = R.drawable.ic_power
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.CLEAR_ON_EXIT, on) } })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Manage Personal Data", "Clear data, whitelist, reset") { showPersonalDataDialog(p) })
+        card.addView(SettingsUi.row(this, "Manage Personal Data", "Clear data, whitelist, reset", icon = R.drawable.ic_settings) { showPersonalDataDialog(p) })
         container.addView(card)
     }
 
@@ -177,7 +178,7 @@ class SettingsActivity : AppCompatActivity() {
             SettingsUi.row(
                 this, "Developer on Telegram",
                 "Updates, feedback and support",
-                value = "@mexopro"
+                value = "@mexopro", icon = R.drawable.ic_heart
             ) {
                 try {
                     startActivity(
@@ -192,7 +193,7 @@ class SettingsActivity : AppCompatActivity() {
             SettingsUi.row(
                 this, "Mexo Browser",
                 "Made by Mexo",
-                value = "v${BuildConfig.VERSION_NAME}"
+                value = "v${BuildConfig.VERSION_NAME}", icon = R.drawable.ic_logo
             ) { showAboutDialog() })
         container.addView(card)
     }
@@ -203,10 +204,10 @@ class SettingsActivity : AppCompatActivity() {
         card.addView(
             SettingsUi.row(
                 this, "Set Mexo as Default Browser",
-                value = if (DefaultBrowser.isDefault(this)) "Default ✓" else null
+                value = if (DefaultBrowser.isDefault(this)) "Default ✓" else null, icon = R.drawable.ic_globe
             ) { DefaultBrowser.request(this) })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Notifications") {
+        card.addView(SettingsUi.row(this, "Notifications", icon = R.drawable.ic_info) {
             try {
                 val intent = Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
@@ -216,7 +217,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Invite Friends") {
+        card.addView(SettingsUi.row(this, "Invite Friends", icon = R.drawable.ic_heart) {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(
@@ -232,12 +233,12 @@ class SettingsActivity : AppCompatActivity() {
         card.addView(
             SettingsUi.row(
                 this, "Rate Us",
-                value = if (stars > 0) "You rated $stars★" else null
+                value = if (stars > 0) "You rated $stars★" else null, icon = R.drawable.ic_star
             ) { showRateDialog() })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "About") { showAboutDialog() })
+        card.addView(SettingsUi.row(this, "About", icon = R.drawable.ic_info) { showAboutDialog() })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Feedback") { showFeedbackDialog() })
+        card.addView(SettingsUi.row(this, "Feedback", icon = R.drawable.ic_search) { showFeedbackDialog() })
         container.addView(card)
     }
 
@@ -248,25 +249,25 @@ class SettingsActivity : AppCompatActivity() {
             SettingsUi.switchRow(
                 this, "JavaScript",
                 "Needed by most websites; turning off breaks many pages",
-                SettingsStore.bool(p, SettingsStore.Keys.JAVASCRIPT, true)
+                SettingsStore.bool(p, SettingsStore.Keys.JAVASCRIPT, true), icon = R.drawable.ic_puzzle
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.JAVASCRIPT, on) } })
         card.addView(SettingsUi.divider(this))
         card.addView(
             SettingsUi.switchRow(
                 this, "Desktop mode by default",
                 "New tabs request desktop sites",
-                SettingsStore.bool(p, SettingsStore.Keys.DESKTOP_DEFAULT, false)
+                SettingsStore.bool(p, SettingsStore.Keys.DESKTOP_DEFAULT, false), icon = R.drawable.ic_globe
             ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.DESKTOP_DEFAULT, on) } })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Website permissions", "Camera, mic and location choices are remembered per site") {
+        card.addView(SettingsUi.row(this, "Website permissions", "Camera, mic and location choices are remembered per site", icon = R.drawable.ic_lock) {
             showWebsitePermissionsDialog()
         })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Filter management", "Update EasyList / EasyPrivacy") {
+        card.addView(SettingsUi.row(this, "Filter management", "Update EasyList / EasyPrivacy", icon = R.drawable.ic_shield) {
             startActivity(Intent(this, PrivacyGuardActivity::class.java))
         })
         card.addView(SettingsUi.divider(this))
-        card.addView(SettingsUi.row(this, "Debug information") { showDebugDialog() })
+        card.addView(SettingsUi.row(this, "Debug information", icon = R.drawable.ic_info) { showDebugDialog() })
         container.addView(card)
     }
 

@@ -1,16 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Mexo accent: Quetta-style red-pink, Mexo identity kept -->
+    <color name="mexo_pink">#E63950</color>
+    <color name="mexo_pink_dark">#C62842</color>
     <color name="mexo_purple">#7C4DFF</color>
     <color name="mexo_purple_dark">#5E35B1</color>
     <color name="mexo_teal">#00BFA6</color>
-    <color name="mexo_pink">#E84393</color>
-    <color name="mexo_pink_dark">#AD1457</color>
     <color name="mexo_blue">#42A5F5</color>
     <color name="mexo_green">#66BB6A</color>
     <color name="mexo_orange">#FFA726</color>
-    <color name="group_pink">#E84393</color>
+    <color name="group_pink">#E63950</color>
     <color name="group_blue">#42A5F5</color>
     <color name="group_green">#66BB6A</color>
     <color name="group_orange">#FFA726</color>
-    <color name="ic_launcher_background">#E84393</color>
+    <color name="ic_launcher_background">#E63950</color>
+    <!-- Quetta-style clean surfaces (light) -->
+    <color name="app_bg">#F5F5F7</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="bar_bg">#FFFFFF</color>
+    <color name="field_bg">#EDEDF0</color>
 </resources>

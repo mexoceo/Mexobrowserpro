@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
@@ -31,7 +32,7 @@ object SettingsUi {
         }
         val label = TextView(ctx).apply {
             text = title
-            textSize = 20f
+            textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         bar.addView(back)
@@ -41,6 +42,7 @@ object SettingsUi {
 
     fun scrollRoot(ctx: Context, content: LinearLayout): android.widget.ScrollView {
         val scroll = android.widget.ScrollView(ctx).apply {
+            setBackgroundResource(R.color.app_bg)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -58,22 +60,24 @@ object SettingsUi {
     }
 
     fun sectionHeader(ctx: Context, text: String): TextView = TextView(ctx).apply {
-        this.text = text.uppercase()
-        textSize = 12f
-        alpha = 0.6f
+        this.text = text
+        textSize = 13f
+        alpha = 0.55f
+        letterSpacing = 0.04f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        lp.topMargin = ctx.dp(20)
+        lp.topMargin = ctx.dp(22)
         lp.bottomMargin = ctx.dp(8)
+        lp.marginStart = ctx.dp(4)
         layoutParams = lp
     }
 
     fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundResource(R.drawable.bg_card)
-        setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+        setPadding(ctx.dp(4), ctx.dp(4), ctx.dp(4), ctx.dp(4))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
@@ -92,12 +96,13 @@ object SettingsUi {
         title: String,
         subtitle: String? = null,
         value: String? = null,
+        icon: Int = 0,
         onClick: (() -> Unit)? = null
     ): View {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dp(12), ctx.dp(12), ctx.dp(12), ctx.dp(12))
+            setPadding(ctx.dp(14), ctx.dp(13), ctx.dp(14), ctx.dp(13))
             if (onClick != null) {
                 val out = TypedValue()
                 ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
@@ -111,13 +116,21 @@ object SettingsUi {
         }
         texts.addView(TextView(ctx).apply {
             text = title
-            textSize = 15f
+            textSize = 16f
         })
         if (!subtitle.isNullOrBlank()) {
             texts.addView(TextView(ctx).apply {
                 text = subtitle
                 textSize = 12.5f
-                alpha = 0.65f
+                alpha = 0.6f
+            })
+        }
+        if (icon != 0) {
+            root.addView(ImageView(ctx).apply {
+                setImageResource(icon)
+                layoutParams = LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)).apply {
+                    marginEnd = ctx.dp(14)
+                }
             })
         }
         root.addView(texts)
@@ -125,7 +138,15 @@ object SettingsUi {
             root.addView(TextView(ctx).apply {
                 text = value
                 textSize = 13f
-                alpha = 0.7f
+                alpha = 0.6f
+            })
+        }
+        if (onClick != null) {
+            root.addView(TextView(ctx).apply {
+                text = "›"
+                textSize = 20f
+                alpha = 0.35f
+                setPadding(ctx.dp(8), 0, 0, 0)
             })
         }
         return root
@@ -136,12 +157,13 @@ object SettingsUi {
         title: String,
         subtitle: String? = null,
         checked: Boolean,
+        icon: Int = 0,
         onChange: (Boolean) -> Unit
     ): View {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(8), ctx.dp(10))
+            setPadding(ctx.dp(14), ctx.dp(11), ctx.dp(10), ctx.dp(11))
         }
         val texts = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -149,13 +171,21 @@ object SettingsUi {
         }
         texts.addView(TextView(ctx).apply {
             text = title
-            textSize = 15f
+            textSize = 16f
         })
         if (!subtitle.isNullOrBlank()) {
             texts.addView(TextView(ctx).apply {
                 text = subtitle
                 textSize = 12.5f
-                alpha = 0.65f
+                alpha = 0.6f
+            })
+        }
+        if (icon != 0) {
+            root.addView(ImageView(ctx).apply {
+                setImageResource(icon)
+                layoutParams = LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)).apply {
+                    marginEnd = ctx.dp(14)
+                }
             })
         }
         root.addView(texts)
@@ -169,10 +199,10 @@ object SettingsUi {
     }
 
     fun divider(ctx: Context): View = View(ctx).apply {
-        setBackgroundColor(0x22808080)
+        setBackgroundColor(0x14808080)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-            marginStart = ctx.dp(12)
-            marginEnd = ctx.dp(12)
+            marginStart = ctx.dp(14)
+            marginEnd = ctx.dp(14)
         }
     }
 }

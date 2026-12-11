@@ -3,10 +3,14 @@
     <style name="Theme.MexoBrowser" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/mexo_pink</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorPrimaryContainer">#4A1E33</item>
+        <item name="colorPrimaryContainer">#FCE4E9</item>
+        <item name="colorSurface">@color/card_bg</item>
+        <item name="colorSurfaceVariant">@color/field_bg</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/bar_bg</item>
         <item name="colorSecondary">@color/mexo_pink</item>
         <item name="colorOnSecondary">#FFFFFF</item>
-        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:statusBarColor">@color/bar_bg</item>
         <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
     </style>
 
