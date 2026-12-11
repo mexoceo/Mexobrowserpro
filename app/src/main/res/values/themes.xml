@@ -10,7 +10,10 @@
         <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
     </style>
 
-    <!-- Runtime accent overlays (Appearance > Accent colour). Pink is the default. -->
+    <!-- Runtime accent overlays (Appearance > Accent colour). Pink is the default.
+         Base style must exist: dotted names implicitly inherit from it,
+         otherwise AAPT linking fails with "style/ThemeOverlay.Mexo not found". -->
+    <style name="ThemeOverlay.Mexo" parent="" />
     <style name="ThemeOverlay.Mexo.Pink">
         <item name="colorPrimary">@color/mexo_pink</item>
         <item name="colorOnPrimary">#FFFFFF</item>
