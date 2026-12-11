@@ -2,10 +2,18 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@+id/menu_new_tab" android:title="New tab" />
     <item android:id="@+id/menu_new_private" android:title="New private tab" />
+    <item android:id="@+id/menu_duplicate" android:title="Duplicate tab" />
+    <item
+        android:id="@+id/menu_pin"
+        android:checkable="true"
+        android:title="Pin tab" />
+    <item android:id="@+id/menu_close_dupes" android:title="Close duplicate tabs" />
     <item android:id="@+id/menu_bookmarks" android:title="Bookmarks" />
     <item android:id="@+id/menu_history" android:title="History" />
     <item android:id="@+id/menu_downloads" android:title="Downloads" />
     <item android:id="@+id/menu_add_bookmark" android:title="Add bookmark" />
+    <item android:id="@+id/menu_playlist_add" android:title="Add to Playlist" />
+    <item android:id="@+id/menu_save_offline" android:title="Save page offline" />
     <item android:id="@+id/menu_find" android:title="Find in page" />
     <item android:id="@+id/menu_reader" android:title="Reader mode" />
     <item android:id="@+id/menu_translate" android:title="Translate page" />
@@ -22,6 +30,7 @@
         android:checkable="true"
         android:title="Block ads on this site" />
     <item android:id="@+id/menu_blocked_stats" android:title="Ad blocker stats" />
+    <item android:id="@+id/menu_privacy_guard" android:title="Privacy Guard" />
     <item android:id="@+id/menu_clear_data" android:title="Clear browsing data" />
     <item android:id="@+id/menu_settings" android:title="Settings" />
     <item android:id="@+id/menu_close_all" android:title="Close all tabs" />
