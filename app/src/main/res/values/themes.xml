@@ -1,12 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.MexoBrowser" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/mexo_purple</item>
+        <item name="colorPrimary">@color/mexo_pink</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorPrimaryContainer">#E6DEFF</item>
-        <item name="colorSecondary">@color/mexo_teal</item>
+        <item name="colorPrimaryContainer">#4A1E33</item>
+        <item name="colorSecondary">@color/mexo_pink</item>
         <item name="colorOnSecondary">#FFFFFF</item>
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
+    </style>
+
+    <!-- Runtime accent overlays (Appearance > Accent colour). Pink is the default. -->
+    <style name="ThemeOverlay.Mexo.Pink">
+        <item name="colorPrimary">@color/mexo_pink</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/mexo_pink</item>
+    </style>
+    <style name="ThemeOverlay.Mexo.Purple">
+        <item name="colorPrimary">@color/mexo_purple</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/mexo_teal</item>
+    </style>
+    <style name="ThemeOverlay.Mexo.Blue">
+        <item name="colorPrimary">@color/mexo_blue</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/mexo_blue</item>
+    </style>
+    <style name="ThemeOverlay.Mexo.Green">
+        <item name="colorPrimary">@color/mexo_green</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/mexo_green</item>
+    </style>
+    <style name="ThemeOverlay.Mexo.Orange">
+        <item name="colorPrimary">@color/mexo_orange</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/mexo_orange</item>
     </style>
 </resources>

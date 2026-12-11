@@ -3,5 +3,14 @@
     <color name="mexo_purple">#7C4DFF</color>
     <color name="mexo_purple_dark">#5E35B1</color>
     <color name="mexo_teal">#00BFA6</color>
-    <color name="ic_launcher_background">#7C4DFF</color>
+    <color name="mexo_pink">#E84393</color>
+    <color name="mexo_pink_dark">#AD1457</color>
+    <color name="mexo_blue">#42A5F5</color>
+    <color name="mexo_green">#66BB6A</color>
+    <color name="mexo_orange">#FFA726</color>
+    <color name="group_pink">#E84393</color>
+    <color name="group_blue">#42A5F5</color>
+    <color name="group_green">#66BB6A</color>
+    <color name="group_orange">#FFA726</color>
+    <color name="ic_launcher_background">#E84393</color>
 </resources>
