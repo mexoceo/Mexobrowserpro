@@ -3,62 +3,111 @@ package com.mexo.browser.core
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.net.URL
 
 /**
- * Host-based ad and tracker blocking.
+ * Multi-layer ad & tracker blocking, built on [FilterEngine] (EasyList subset).
  *
- * How it works: every resource request a page makes is checked. If the request
- * host is a known advertising/tracking domain (or a subdomain of one), the
- * request is answered with an empty response and never reaches the network.
+ * Layers, in order:
+ *  1. Per-site whitelist (user pauses protection for a site).
+ *  2. Exception rules (`@@...`) from the loaded lists.
+ *  3. EasyPrivacy rules  -> counted as trackers.
+ *  4. EasyList rules     -> counted as ads.
  *
- * Honest limits (also stated in the README):
- *  - Ads served from the same domain as the website itself (first-party ads,
- *    e.g. most YouTube ads) cannot be blocked by host filtering.
- *  - Some sites detect blocking and ask you to disable it; use the per-site
- *    whitelist for those.
+ * Lists: the app ships a compact built-in list (assets/filters/mexo_blocklist.txt).
+ * "Update filter lists" in Privacy Guard downloads the full EasyList and
+ * EasyPrivacy from easylist.to and caches them in the app's private storage;
+ * the cached full lists then replace the built-in starter list.
+ *
+ * Honest limits (also in the README):
+ *  - Ads served from the site's own domain (first-party, e.g. most YouTube ads)
+ *    are deliberately not blocked, and host/rule filtering cannot remove them.
+ *  - Cosmetic (element-hiding) rules are not applied; WebView has no native
+ *    cosmetic filtering and Mexo does not inject page CSS for hiding.
  */
 object AdBlocker {
 
-    @Volatile
-    var enabled: Boolean = true
+    val engine = FilterEngine()
+
+    /** Master switch for ad blocking (EasyList layer). */
+    var enabled: Boolean
+        get() = engine.adsEnabled
+        set(value) {
+            engine.adsEnabled = value
+        }
+
+    /** Switch for the EasyPrivacy tracker layer. */
+    var trackerProtection: Boolean
+        get() = engine.privacyEnabled
+        set(value) {
+            engine.privacyEnabled = value
+        }
 
     @Volatile
     var whitelist: Set<String> = emptySet()
 
-    /** Extra domains downloaded by "Update block lists" in Settings. */
+    /** Called on the WebView request thread for every blocked request. */
     @Volatile
-    private var extraHosts: Set<String> = emptySet()
+    var onBlocked: ((verdict: Verdict, pageHost: String?) -> Unit)? = null
 
-    /** Called on the WebView request thread whenever a request is blocked. */
     @Volatile
-    var onBlocked: (() -> Unit)? = null
+    private var initialized = false
 
-    private const val EXTRA_FILE = "blocklist_extra.txt"
+    private const val FILTER_DIR = "filters"
+    private const val EASYLIST_FILE = "easylist.txt"
+    private const val EASYPRIVACY_FILE = "easyprivacy.txt"
+    private const val LEGACY_EXTRA_FILE = "blocklist_extra.txt"
+    private const val EASYLIST_URL = "https://easylist.to/easylist/easylist.txt"
+    private const val EASYPRIVACY_URL = "https://easylist.to/easylist/easyprivacy.txt"
 
-    fun loadExtra(context: Context) {
+    data class ListInfo(
+        val name: String,
+        val version: String?,
+        val rules: Int,
+        val updatedAtMillis: Long,
+        val isBundled: Boolean
+    )
+
+    /** Loads the best available lists. Safe to call more than once. */
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
         try {
-            val f = File(context.filesDir, EXTRA_FILE)
-            if (f.exists()) {
-                extraHosts = f.readLines()
-                    .map { it.trim().lowercase() }
-                    .filter { it.contains('.') && !it.contains(' ') }
-                    .toHashSet()
+            val dir = File(context.filesDir, FILTER_DIR)
+            val easy = File(dir, EASYLIST_FILE)
+            val privacy = File(dir, EASYPRIVACY_FILE)
+            if (easy.exists()) {
+                easy.useLines { lines -> engine.adsList.load(lines) }
+            } else {
+                loadBundled(context, engine.adsList)
+            }
+            if (privacy.exists()) {
+                privacy.useLines { lines -> engine.privacyList.load(lines) }
+            } else {
+                loadBundled(context, engine.privacyList)
+            }
+            // Legacy v1 downloaded domain list: fold it into the ads list.
+            val legacy = File(context.filesDir, LEGACY_EXTRA_FILE)
+            if (legacy.exists()) {
+                legacy.readLines().forEach { d ->
+                    val host = d.trim().lowercase()
+                    if (host.contains('.') && !host.contains(' ')) {
+                        engine.adsList.addLine("||$host^")
+                    }
+                }
             }
         } catch (_: Exception) {
             // A corrupt list must never break browsing.
         }
     }
 
-    fun extraCount(): Int = extraHosts.size
-
-    fun saveExtra(context: Context, hosts: Collection<String>): Int {
-        val clean = hosts.map { it.trim().lowercase() }
-            .filter { it.contains('.') && !it.contains(' ') && it.length <= 253 }
-            .distinct()
-            .take(200_000)
-        File(context.filesDir, EXTRA_FILE).writeText(clean.joinToString("\n"))
-        extraHosts = clean.toHashSet()
-        return clean.size
+    private fun loadBundled(context: Context, list: FilterList) {
+        try {
+            context.assets.open("filters/mexo_blocklist.txt").bufferedReader().use { reader ->
+                reader.lineSequence().forEach { list.addLine(it) }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun isWhitelisted(pageHost: String?): Boolean {
@@ -67,111 +116,69 @@ object AdBlocker {
         return whitelist.any { w -> h == w || h.endsWith(".$w") }
     }
 
-    /** Returns true when this request should be blocked. */
-    fun shouldBlock(requestUrl: String, pageHost: String?): Boolean {
-        if (!enabled) return false
-        if (isWhitelisted(pageHost)) return false
-        val uri = try {
-            Uri.parse(requestUrl)
+    /** Decides one request. Only call for http/https URLs. */
+    fun decide(url: String, pageHost: String?, kind: ResourceKind, isMainFrame: Boolean): Verdict {
+        if (!engine.adsEnabled && !engine.privacyEnabled) return Verdict.ALLOW
+        if (isWhitelisted(pageHost)) return Verdict.ALLOW
+        val host = try {
+            Uri.parse(url).host?.lowercase()
         } catch (_: Exception) {
-            return false
-        }
-        val scheme = uri.scheme ?: return false
-        if (scheme != "http" && scheme != "https") return false
-        val host = uri.host?.lowercase() ?: return false
-        // Never block the page's own host (first-party content).
-        if (!pageHost.isNullOrBlank() && host == pageHost.lowercase()) return false
-        val blocked = isBlockedHost(host) || matchesAdPattern(requestUrl.lowercase())
-        if (blocked) {
+            null
+        } ?: return Verdict.ALLOW
+        val verdict = engine.decide(FilterRequest(url, host, pageHost?.lowercase(), kind, isMainFrame))
+        if (verdict != Verdict.ALLOW) {
             try {
-                onBlocked?.invoke()
+                onBlocked?.invoke(verdict, pageHost)
             } catch (_: Exception) {
             }
         }
-        return blocked
+        return verdict
     }
 
-    private fun isBlockedHost(host: String): Boolean {
-        var h = host
-        while (true) {
-            if (h in BUILTIN_HOSTS || h in extraHosts) return true
-            val dot = h.indexOf('.')
-            if (dot < 0) return false
-            h = h.substring(dot + 1)
+    fun listInfo(context: Context): List<ListInfo> {
+        val dir = File(context.filesDir, FILTER_DIR)
+        fun info(list: FilterList, file: File): ListInfo {
+            val downloaded = file.exists()
+            return ListInfo(
+                name = list.name,
+                version = list.version,
+                rules = list.ruleCount,
+                updatedAtMillis = if (downloaded) file.lastModified() else 0L,
+                isBundled = !downloaded
+            )
+        }
+        return listOf(
+            info(engine.adsList, File(dir, EASYLIST_FILE)),
+            info(engine.privacyList, File(dir, EASYPRIVACY_FILE))
+        )
+    }
+
+    /**
+     * Downloads the full EasyList + EasyPrivacy, caches them and reloads the
+     * engine. Blocking call — run on an IO dispatcher.
+     * Returns the number of active rules, or -1 on failure.
+     */
+    fun updateLists(context: Context): Int {
+        return try {
+            val dir = File(context.filesDir, FILTER_DIR)
+            if (!dir.exists()) dir.mkdirs()
+            val easyText = download(EASYLIST_URL) ?: return -1
+            val privacyText = download(EASYPRIVACY_URL) ?: return -1
+            File(dir, EASYLIST_FILE).writeText(easyText)
+            File(dir, EASYPRIVACY_FILE).writeText(privacyText)
+            engine.adsList.load(easyText.lineSequence())
+            engine.privacyList.load(privacyText.lineSequence())
+            engine.adsList.ruleCount + engine.privacyList.ruleCount
+        } catch (_: Exception) {
+            -1
         }
     }
 
-    private val AD_PATTERNS = listOf(
-        "/ads/", "/adservice", "/pagead/", "/adsense", "/doubleclick",
-        "/googlesyndication", "/adclick", "/banner_ads", "/popup.js",
-        "/track.php?", "/pixel.gif?", "/beacon?", "/telemetry?"
-    )
-
-    private fun matchesAdPattern(url: String): Boolean =
-        AD_PATTERNS.any { url.contains(it) }
-
-    /** Well-known advertising and tracking domains (checked with subdomains). */
-    private val BUILTIN_HOSTS: Set<String> = hashSetOf(
-        // Google ads / analytics
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "google-analytics.com", "googletagmanager.com", "googletagservices.com",
-        "adservice.google.com", "ads.google.com", "pagead2.googlesyndication.com",
-        // Meta
-        "connect.facebook.net", "graph.facebook.com", "an.facebook.com",
-        // Amazon / Twitter / others ad networks
-        "amazon-adsystem.com", "ads.amazon.com", "ads.twitter.com",
-        "analytics.twitter.com", "ads.yahoo.com", "ad.yahoo.com",
-        "advertising.yahoo.com", "ads.bing.com", "bat.bing.com",
-        // Major ad networks
-        "adnxs.com", "adsrvr.org", "rubiconproject.com", "pubmatic.com",
-        "openx.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com",
-        "smartadserver.com", "adform.net", "advertising.com", "adcolony.com",
-        "unityads.unity3d.com", "applovin.com", "vungle.com", "chartboost.com",
-        "inmobi.com", "mopub.com", "ads.mopub.com", "startappservice.com",
-        "ironsrc.com", "supersonicads.com", "admob.com", "adsafeprotected.com",
-        "scorecardresearch.com", "quantserve.com", "quantcount.com",
-        "mathtag.com", "casalemedia.com", "contextweb.com", "demdex.net",
-        "everesttech.net", "krxd.net", "bluekai.com", "exelator.com",
-        "turn.com", "adadvisor.net", "adsymptotic.com", "bidswitch.net",
-        "sharethrough.com", "triplelift.com", "gumgum.com", "33across.com",
-        "undertone.com", "teads.tv", "spotxchange.com", "spotx.tv",
-        "springserve.com", "advertserve.com", "adzerk.net", "buysellads.com",
-        "carbonads.net", "carbonads.com", "revcontent.com", "mgid.com",
-        "content.ad", "a-ads.com", "adcash.com", "propellerads.com",
-        "popads.net", "popcash.net", "adsterra.com", "exoclick.com",
-        "juicyads.com", "trafficjunky.com", "hilltopads.net", "clickadu.com",
-        "push.house", "pushground.com", "richpush.com", "evadav.com",
-        "galaksion.com", "bidvertiser.com", "yllix.com", "ad-maven.com",
-        // Trackers / analytics
-        "hotjar.com", "static.hotjar.com", "mixpanel.com", "api.mixpanel.com",
-        "segment.com", "api.segment.io", "amplitude.com", "api.amplitude.com",
-        "fullstory.com", "rs.fullstory.com", "mouseflow.com", "crazyegg.com",
-        "clicktale.net", "inspectlet.com", "luckyorange.com", "smartlook.com",
-        "clarity.ms", "scripts.clarity.ms", "analytics.tiktok.com",
-        "ads.tiktok.com", "snap.licdn.com", "px.ads.linkedin.com",
-        "ads.pinterest.com", "log.pinterest.com", "trk.techtarget.com",
-        "branch.io", "app.link", "appsflyer.com", "attr.appsflyer.com",
-        "adjust.com", "app.adjust.com", "kochava.com", "singular.net",
-        "count.ly", "matomo.cloud", "statcounter.com", "c.statcounter.com",
-        "histats.com", "s10.histats.com", "clicky.com", "static.getclicky.com",
-        "newrelic.com", "bam.nr-data.net", "sentry-cdn.com",
-        "bugsnag.com", "sessions.bugsnag.com", "logrocket.com",
-        "cdn.logrocket.io", "heapanalytics.com", "cdn.heapanalytics.com",
-        "posthog.com", "app.posthog.com", "plausible.io",
-        "mc.yandex.ru", "yandex.ru", "an.yandex.ru",
-        "hm.baidu.com", "tongji.baidu.com", "cnzz.com", "umeng.com",
-        "v1.cnzz.com", "s4.cnzz.com", "track.hubspot.com", "js.hs-analytics.net",
-        "marketo.net", "munchkin.marketo.net", "pardot.com", "pi.pardot.com",
-        "salesforceliveagent.com", "drift.com", "js.driftt.com",
-        "intercom.io", "widget.intercom.io", "crisp.chat", "client.crisp.chat",
-        "tawk.to", "embed.tawk.to", "zendesk.com", "static.zdassets.com",
-        "ads.reddit.com", "events.reddit.com", "alb.reddit.com",
-        "ads-api.twitter.com", "ads-api.x.com", "ads.x.com",
-        "ad.doubleclick.net", "securepubads.g.doubleclick.net",
-        "tpc.googlesyndication.com", "fundingchoicesmessages.google.com",
-        "imasdk.googleapis.com", "www.googleadservices.com",
-        "ssl.google-analytics.com", "www.google-analytics.com",
-        "region1.google-analytics.com", "stats.g.doubleclick.net",
-        "m.doubleclick.net", "cm.g.doubleclick.net", "bid.g.doubleclick.net"
-    )
+    private fun download(url: String): String? {
+        val conn = URL(url).openConnection()
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent", "MexoBrowser/2.0")
+        return conn.getInputStream().bufferedReader().readText()
+    }
 }

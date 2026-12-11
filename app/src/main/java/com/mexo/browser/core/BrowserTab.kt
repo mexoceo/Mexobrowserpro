@@ -41,7 +41,10 @@ data class BrowserPrefs(
     val javaScriptEnabled: Boolean = true,
     val textZoom: Int = 100,
     val desktopModeDefault: Boolean = false,
-    val doNotTrack: Boolean = false
+    val doNotTrack: Boolean = false,
+    val mediaAutoplay: Boolean = true,
+    val zoomControls: Boolean = true,
+    val thirdPartyCookies: Boolean = false
 )
 
 class BrowserTab(
@@ -53,6 +56,9 @@ class BrowserTab(
         private set
 
     var desktopMode: Boolean = false
+    var pinned: Boolean = false
+    /** Tab group colour tag: 0 = none, 1 = pink, 2 = blue, 3 = green, 4 = orange. */
+    var groupTag: Int = 0
     var thumbnail: Bitmap? = null
     var showingHome: Boolean = true
     var lastErrorUrl: String? = null
@@ -72,12 +78,12 @@ class BrowserTab(
             databaseEnabled = true
             loadsImagesAutomatically = true
             setSupportZoom(true)
-            builtInZoomControls = true
+            builtInZoomControls = prefs.zoomControls
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
             textZoom = prefs.textZoom
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = !prefs.mediaAutoplay
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             cacheMode = WebSettings.LOAD_DEFAULT
@@ -89,6 +95,10 @@ class BrowserTab(
         if (isPrivate) {
             // Private tabs: no disk cache, cookies cleared when the tab closes.
             wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        try {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies)
+        } catch (_: Exception) {
         }
         desktopMode = prefs.desktopModeDefault
         applyUserAgent()
@@ -165,15 +175,44 @@ private class MexoWebViewClient(
         request: WebResourceRequest
     ): WebResourceResponse? {
         val url = request.url.toString()
-        val pageHost = try {
-            view.url?.let { Uri.parse(it).host }
-        } catch (_: Exception) {
-            null
-        }
-        if (AdBlocker.shouldBlock(url, pageHost)) {
-            return emptyResponse
+        val scheme = request.url.scheme?.lowercase()
+        if (scheme == "http" || scheme == "https") {
+            val pageHost = try {
+                view.url?.let { Uri.parse(it).host }
+            } catch (_: Exception) {
+                null
+            }
+            val verdict = AdBlocker.decide(
+                url, pageHost, inferKind(request), request.isForMainFrame
+            )
+            if (verdict != Verdict.ALLOW) {
+                return emptyResponse
+            }
         }
         return super.shouldInterceptRequest(view, request)
+    }
+
+    /** Best-effort resource type from the Accept header and URL extension. */
+    private fun inferKind(request: WebResourceRequest): ResourceKind {
+        if (request.isForMainFrame) return ResourceKind.DOCUMENT
+        val accept = request.requestHeaders?.get("Accept") ?: ""
+        val url = request.url.toString().lowercase()
+        val path = url.substringBefore('?')
+        return when {
+            accept.contains("text/css") || path.endsWith(".css") -> ResourceKind.STYLESHEET
+            accept.startsWith("image/") || path.endsWith(".png") || path.endsWith(".jpg") ||
+                path.endsWith(".jpeg") || path.endsWith(".gif") || path.endsWith(".webp") ||
+                path.endsWith(".svg") || path.endsWith(".ico") -> ResourceKind.IMAGE
+            path.endsWith(".js") || path.endsWith(".mjs") -> ResourceKind.SCRIPT
+            path.endsWith(".woff") || path.endsWith(".woff2") || path.endsWith(".ttf") ||
+                path.endsWith(".otf") || accept.contains("font/") -> ResourceKind.FONT
+            path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mp3") ||
+                path.endsWith(".m3u8") || accept.startsWith("video/") ||
+                accept.startsWith("audio/") -> ResourceKind.MEDIA
+            accept.contains("text/html") -> ResourceKind.SUBDOCUMENT
+            request.requestHeaders?.containsKey("X-Requested-With") == true -> ResourceKind.XHR
+            else -> ResourceKind.OTHER
+        }
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
