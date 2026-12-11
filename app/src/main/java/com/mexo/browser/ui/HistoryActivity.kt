@@ -26,6 +26,7 @@ class HistoryActivity : AppCompatActivity() {
     private var observeJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeHelper.applyAccent(this)
         super.onCreate(savedInstanceState)
         binding = ActivityHistoryBinding.inflate(layoutInflater)
         setContentView(binding.root)

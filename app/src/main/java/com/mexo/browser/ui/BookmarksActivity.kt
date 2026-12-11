@@ -27,6 +27,7 @@ class BookmarksActivity : AppCompatActivity() {
     private val viewModel: BrowserViewModel by viewModels()
     private lateinit var adapter: BookmarkAdapter
     private var currentFolder: String? = null // null = all
+    private var favoritesOnly = false
 
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -39,10 +40,13 @@ class BookmarksActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeHelper.applyAccent(this)
         super.onCreate(savedInstanceState)
         binding = ActivityBookmarksBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.toolbar.setNavigationOnClickListener { finish() }
+        favoritesOnly = intent.getBooleanExtra(EXTRA_FAVORITES, false)
+        if (favoritesOnly) binding.toolbar.title = "Favorites"
 
         adapter = BookmarkAdapter(emptyList(),
             onClick = { openBookmark(it) },
@@ -71,8 +75,9 @@ class BookmarksActivity : AppCompatActivity() {
             val flow = if (currentFolder == null) viewModel.bookmarks
             else viewModel.bookmarksInFolder(currentFolder!!)
             flow.collectLatest { list ->
-                adapter.submit(list)
-                binding.emptyText.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+                val shown = if (favoritesOnly) list.filter { it.isFavorite } else list
+                adapter.submit(shown)
+                binding.emptyText.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
             }
         }
     }
@@ -154,6 +159,10 @@ class BookmarksActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    companion object {
+        const val EXTRA_FAVORITES = "favorites_only"
     }
 
     private fun exportTo(uri: Uri) {

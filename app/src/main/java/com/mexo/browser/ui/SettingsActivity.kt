@@ -2,40 +2,43 @@ package com.mexo.browser.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings as AndroidSettings
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
-import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.materialswitch.MaterialSwitch
-import com.mexo.browser.core.AdBlocker
-import com.mexo.browser.data.BrowserDatabase
+import com.mexo.browser.BuildConfig
 import com.mexo.browser.data.SearchEngine
 import com.mexo.browser.data.SettingsStore
 import com.mexo.browser.databinding.ActivitySettingsBinding
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.URL
 
+/**
+ * Settings home, Quetta-style: grouped rounded cards.
+ * GENERAL / PRIVACY & SECURITY / ABOUT / ADVANCED — every row is functional;
+ * detailed controls open dialogs or their own screens (Privacy Guard,
+ * Extensions). The UI is rebuilt from the current preferences on resume.
+ */
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var settings: SettingsStore
     private lateinit var container: LinearLayout
+    private val viewModel: BrowserViewModel by viewModels()
     private var current: Preferences? = null
 
     private val bgPicker =
@@ -49,343 +52,303 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 lifecycleScope.launch {
                     settings.set(SettingsStore.Keys.HOME_BG_URI, uri.toString())
-                    Toast.makeText(this@SettingsActivity, "Homepage background set", Toast.LENGTH_SHORT).show()
+                    toast("Homepage background set")
                 }
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeHelper.applyAccent(this)
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.toolbar.setNavigationOnClickListener { finish() }
         settings = SettingsStore(this)
         container = binding.settingsContainer
+        com.mexo.browser.core.AdBlocker.init(this)
+    }
 
+    override fun onResume() {
+        super.onResume()
         lifecycleScope.launch {
             current = settings.prefs.first()
             buildUi(current!!)
         }
     }
 
-    // ------------------------------------------------------------------ UI building
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
-    private fun section(title: String) {
-        val tv = TextView(this).apply {
-            text = title
-            textSize = 13f
-            setTextColor(0xFF7C4DFF.toInt())
-            setPadding(dp(20), dp(22), dp(20), dp(6))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        container.addView(tv)
-    }
-
-    private fun switchRow(
-        title: String,
-        subtitle: String?,
-        key: Preferences.Key<Boolean>,
-        default: Boolean,
-        onChanged: ((Boolean) -> Unit)? = null
-    ) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(20), dp(12), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        texts.addView(TextView(this).apply { text = title; textSize = 16f })
-        if (subtitle != null) {
-            texts.addView(TextView(this).apply {
-                text = subtitle; textSize = 13f; alpha = 0.65f
-            })
-        }
-        val sw = MaterialSwitch(this).apply {
-            isChecked = SettingsStore.bool(current!!, key, default)
-            setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch { settings.set(key, checked) }
-                onChanged?.invoke(checked)
-            }
-        }
-        row.addView(texts)
-        row.addView(sw)
-        container.addView(row)
-    }
-
-    private fun actionRow(title: String, subtitle: String?, onClick: () -> Unit) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        row.addView(TextView(this).apply { text = title; textSize = 16f })
-        if (subtitle != null) {
-            row.addView(TextView(this).apply {
-                text = subtitle; textSize = 13f; alpha = 0.65f
-            })
-        }
-        container.addView(row)
-    }
-
-    private fun choiceRow(
-        title: String,
-        key: Preferences.Key<String>,
-        options: List<Pair<String, String>>, // value -> label
-        default: String,
-        onChosen: ((String) -> Unit)? = null
-    ) {
-        val currentValue = SettingsStore.str(current!!, key, default)
-        val currentLabel = options.firstOrNull { it.first == currentValue }?.second ?: currentValue
-        actionRow(title, currentLabel) {
-            val labels = options.map { it.second }.toTypedArray()
-            val checkedIdx = options.indexOfFirst { it.first == currentValue }.coerceAtLeast(0)
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
-                    val value = options[which].first
-                    lifecycleScope.launch { settings.set(key, value) }
-                    onChosen?.invoke(value)
-                    dialog.dismiss()
-                    rebuild()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-    }
-
-    private fun rebuild() {
+    private fun setAndRebuild(block: suspend () -> Unit) {
         lifecycleScope.launch {
+            block()
             current = settings.prefs.first()
-            container.removeAllViews()
             buildUi(current!!)
         }
     }
 
-    // ------------------------------------------------------------------ sections
+    // ------------------------------------------------------------------ UI
 
     private fun buildUi(p: Preferences) {
-        val engine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
-
-        section("General")
-        choiceRow(
-            "Default search engine", SettingsStore.Keys.SEARCH_ENGINE,
-            SearchEngine.entries.map { it.id to it.label }, "google"
-        ) { rebuild() }
-        if (engine == SearchEngine.CUSTOM) {
-            actionRow("Custom search URL", SettingsStore.str(p, SettingsStore.Keys.CUSTOM_SEARCH_URL, "")
-                .ifBlank { "Use %s where the query goes" }) { editCustomSearchUrl() }
-        }
-        choiceRow(
-            "Theme", SettingsStore.Keys.THEME_MODE,
-            listOf("system" to "System default", "light" to "Light", "dark" to "Dark"),
-            "system"
-        ) { value ->
-            when (value) {
-                "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-            }
-        }
-        actionRow("Language", "Follows your phone language") {
-            Toast.makeText(this, "Mexo Browser uses your phone's language", Toast.LENGTH_SHORT).show()
-        }
-        actionRow("Homepage", "Mexo home page with your shortcuts, recent sites and news") {
-            Toast.makeText(this, "The home page opens on every new tab", Toast.LENGTH_SHORT).show()
-        }
-
-        section("Privacy")
-        switchRow(
-            "Ad blocker", "Blocks known ad and tracking domains",
-            SettingsStore.Keys.AD_BLOCK, true
-        ) { checked -> AdBlocker.enabled = checked }
-        actionRow(
-            "Update block lists",
-            "Downloads a fresh domain list (currently ${AdBlocker.extraCount()} extra domains)"
-        ) { updateBlockList() }
-        actionRow("Ads blocked so far", "${(p[SettingsStore.Keys.BLOCKED_COUNT] ?: 0L)} requests") {
-            lifecycleScope.launch {
-                settings.resetBlockedCount()
-                Toast.makeText(this@SettingsActivity, "Counter reset", Toast.LENGTH_SHORT).show()
-                rebuild()
-            }
-        }
-        actionRow("Ad-block whitelist", manageWhitelistSubtitle(p)) { manageWhitelist() }
-        switchRow(
-            "Do Not Track", "Asks websites not to track you (sites may ignore it)",
-            SettingsStore.Keys.DNT, false
-        )
-        switchRow(
-            "Search suggestions", "Shows suggestions while typing (sends keystrokes to your search engine)",
-            SettingsStore.Keys.SUGGESTIONS, true
-        )
-        switchRow(
-            "App lock", "Require fingerprint / PIN when the app opens",
-            SettingsStore.Keys.BIOMETRIC_LOCK, false
-        )
-        actionRow("Clear browsing data", "History, cookies, cache and site data") {
-            showClearDataDialog()
-        }
-
-        section("Appearance")
-        switchRow(
-            "Address bar at bottom", "Moves the address bar above the bottom toolbar",
-            SettingsStore.Keys.ADDRESS_AT_BOTTOM, false
-        )
-        actionRow("Homepage background", "Pick a photo for the home page") {
-            bgPicker.launch(arrayOf("image/*"))
-        }
-        actionRow("Remove homepage background", null) {
-            lifecycleScope.launch {
-                settings.set(SettingsStore.Keys.HOME_BG_URI, "")
-                Toast.makeText(this@SettingsActivity, "Background removed", Toast.LENGTH_SHORT).show()
-            }
-        }
-        actionRow(
-            "Website text size",
-            "${SettingsStore.int(p, SettingsStore.Keys.TEXT_ZOOM, 100)}%"
-        ) { editTextZoom() }
-        switchRow(
-            "Trending news on home page", "Headlines from Google News (free RSS)",
-            SettingsStore.Keys.NEWS, true
-        )
-
-        section("Downloads")
-        switchRow(
-            "Download notifications", "Show a notification when a download finishes",
-            SettingsStore.Keys.DOWNLOAD_NOTIFY, true
-        )
-        actionRow("Download location", "Internal storage / Download / MexoBrowser") {
-            Toast.makeText(this, "Files are saved to Download/MexoBrowser", Toast.LENGTH_LONG).show()
-        }
-        actionRow("Open download manager", null) {
-            startActivity(Intent(this, DownloadsActivity::class.java))
-        }
-
-        section("Advanced")
-        switchRow(
-            "JavaScript", "Most websites need this on",
-            SettingsStore.Keys.JAVASCRIPT, true
-        )
-        switchRow(
-            "Desktop mode by default", "New tabs request desktop websites",
-            SettingsStore.Keys.DESKTOP_DEFAULT, false
-        )
-        actionRow("Website permissions", "Camera, microphone and location are asked per site, every time") {
-            Toast.makeText(this, "Mexo Browser asks before granting any site permission", Toast.LENGTH_LONG).show()
-        }
-        actionRow("Reset browser settings", "Restores every setting to its default") {
-            AlertDialog.Builder(this)
-                .setTitle("Reset settings?")
-                .setMessage("Bookmarks and history are not deleted.")
-                .setPositiveButton("Reset") { _, _ ->
-                    lifecycleScope.launch {
-                        settings.resetAll()
-                        AdBlocker.enabled = true
-                        Toast.makeText(this@SettingsActivity, "Settings reset", Toast.LENGTH_SHORT).show()
-                        rebuild()
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        actionRow("About", "Mexo Browser 1.0 • Free forever • No ads, no trackers") {
-            Toast.makeText(this, "Made with ❤ by Mexo", Toast.LENGTH_SHORT).show()
-        }
+        container.removeAllViews()
+        buildGeneral(p)
+        buildPrivacy(p)
+        buildAbout(p)
+        buildAdvanced(p)
     }
 
-    private fun showClearDataDialog() {
-        val choices = arrayOf("Browsing history", "Cookies", "Cache", "All website data")
-        val checked = booleanArrayOf(true, true, true, false)
+    private fun buildGeneral(p: Preferences) {
+        container.addView(SettingsUi.sectionHeader(this, "General"))
+        val card = SettingsUi.card(this)
+        val engine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
+        card.addView(SettingsUi.row(this, "Search Engine", value = engine.label) { showSearchEngineDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Appearance", "Theme, accent colour, text size, wallpaper") { showAppearanceDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Extensions", "Built-in modules", value = "Beta") {
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Video Options", "Autoplay, full-screen, picture-in-picture") { showVideoDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Download Settings") { showDownloadDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Accessibility", "Text size and zoom") { showAccessibilityDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        val homepage = SettingsStore.str(p, SettingsStore.Keys.HOMEPAGE_URL, "")
+        card.addView(
+            SettingsUi.row(
+                this, "Homepage",
+                value = if (homepage.isBlank()) "Mexo Home" else "Custom"
+            ) { showHomepageDialog(p) })
+        card.addView(SettingsUi.divider(this))
+        val startup = SettingsStore.str(p, SettingsStore.Keys.STARTUP_BEHAVIOR, "restore")
+        card.addView(
+            SettingsUi.row(
+                this, "Startup",
+                value = if (startup == "home") "Homepage" else "Restore tabs"
+            ) { showStartupDialog(p) })
+        container.addView(card)
+    }
+
+    private fun buildPrivacy(p: Preferences) {
+        container.addView(SettingsUi.sectionHeader(this, "Privacy & Security"))
+        val card = SettingsUi.card(this)
+        card.addView(SettingsUi.row(this, "Privacy Guard", "Ad blocker, trackers, statistics, filter lists") {
+            startActivity(Intent(this, PrivacyGuardActivity::class.java))
+        })
+        card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.switchRow(
+                this, "Lock Access",
+                "Ask for fingerprint / device unlock when the app opens",
+                SettingsStore.bool(p, SettingsStore.Keys.BIOMETRIC_LOCK, false)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.BIOMETRIC_LOCK, on) } })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Manage Personal Data", "Clear data, whitelist, reset") { showPersonalDataDialog(p) })
+        container.addView(card)
+    }
+
+    private fun buildAbout(p: Preferences) {
+        container.addView(SettingsUi.sectionHeader(this, "About"))
+        val card = SettingsUi.card(this)
+        card.addView(
+            SettingsUi.row(
+                this, "Set Mexo as Default Browser",
+                value = if (DefaultBrowser.isDefault(this)) "Default ✓" else null
+            ) { DefaultBrowser.request(this) })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Notifications") {
+            try {
+                val intent = Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
+                startActivity(intent)
+            } catch (_: Exception) {
+                toast("Notification settings not available")
+            }
+        })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Invite Friends") {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Try Mexo Browser — a free Android browser with a built-in ad & tracker " +
+                        "blocker, private tabs and no ads or tracking. Package: $packageName"
+                )
+            }
+            startActivity(Intent.createChooser(send, "Invite friends"))
+        })
+        card.addView(SettingsUi.divider(this))
+        val stars = SettingsStore.int(p, SettingsStore.Keys.RATE_STARS, 0)
+        card.addView(
+            SettingsUi.row(
+                this, "Rate Us",
+                value = if (stars > 0) "You rated $stars★" else null
+            ) { showRateDialog() })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "About") { showAboutDialog() })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Feedback") { showFeedbackDialog() })
+        container.addView(card)
+    }
+
+    private fun buildAdvanced(p: Preferences) {
+        container.addView(SettingsUi.sectionHeader(this, "Advanced"))
+        val card = SettingsUi.card(this)
+        card.addView(
+            SettingsUi.switchRow(
+                this, "JavaScript",
+                "Needed by most websites; turning off breaks many pages",
+                SettingsStore.bool(p, SettingsStore.Keys.JAVASCRIPT, true)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.JAVASCRIPT, on) } })
+        card.addView(SettingsUi.divider(this))
+        card.addView(
+            SettingsUi.switchRow(
+                this, "Desktop mode by default",
+                "New tabs request desktop sites",
+                SettingsStore.bool(p, SettingsStore.Keys.DESKTOP_DEFAULT, false)
+            ) { on -> setAndRebuild { settings.set(SettingsStore.Keys.DESKTOP_DEFAULT, on) } })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Website permissions", "Camera, mic and location are asked per site while browsing; manage app permissions here") {
+            try {
+                startActivity(
+                    Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            } catch (_: Exception) {
+                toast("App settings not available")
+            }
+        })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Filter management", "Update EasyList / EasyPrivacy") {
+            startActivity(Intent(this, PrivacyGuardActivity::class.java))
+        })
+        card.addView(SettingsUi.divider(this))
+        card.addView(SettingsUi.row(this, "Debug information") { showDebugDialog() })
+        container.addView(card)
+    }
+
+    // ------------------------------------------------------------------ dialogs: General
+
+    private fun showSearchEngineDialog(p: Preferences) {
+        val engines = SearchEngine.entries
+        val currentId = SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google")
+        val checked = engines.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val suggestionsOn = SettingsStore.bool(p, SettingsStore.Keys.SUGGESTIONS, true)
         AlertDialog.Builder(this)
-            .setTitle("Clear browsing data")
-            .setMultiChoiceItems(choices, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("Clear") { _, _ ->
-                if (checked[0]) {
-                    lifecycleScope.launch { BrowserDatabase.get(this@SettingsActivity).historyDao().clearAll() }
+            .setTitle("Search engine")
+            .setSingleChoiceItems(engines.map { it.label }.toTypedArray(), checked) { dialog, which ->
+                val engine = engines[which]
+                dialog.dismiss()
+                if (engine == SearchEngine.CUSTOM) {
+                    showCustomSearchDialog(p)
+                } else {
+                    setAndRebuild { settings.set(SettingsStore.Keys.SEARCH_ENGINE, engine.id) }
                 }
-                if (checked[1] || checked[3]) CookieManager.getInstance().removeAllCookies(null)
-                if (checked[2] || checked[3]) {
-                    // The WebView HTTP cache is per-app; clearing via a throwaway WebView clears it.
-                    val wv = WebView(this)
-                    wv.clearCache(true)
-                    wv.destroy()
-                }
-                if (checked[3]) WebStorage.getInstance().deleteAllData()
-                Toast.makeText(this, "Browsing data cleared", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton(if (suggestionsOn) "Suggestions: ON" else "Suggestions: OFF") { _, _ ->
+                setAndRebuild { settings.set(SettingsStore.Keys.SUGGESTIONS, !suggestionsOn) }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun manageWhitelistSubtitle(p: Preferences): String {
-        val hosts = p[SettingsStore.Keys.WHITELIST] ?: emptySet()
-        return if (hosts.isEmpty()) "No sites whitelisted" else "${hosts.size} site(s): ${hosts.joinToString(", ")}"
-    }
-
-    private fun manageWhitelist() {
-        lifecycleScope.launch {
-            val hosts = (settings.prefs.first()[SettingsStore.Keys.WHITELIST] ?: emptySet()).sorted()
-            if (hosts.isEmpty()) {
-                Toast.makeText(this@SettingsActivity, "No whitelisted sites. Use the browser menu on a site to pause ad blocking there.", Toast.LENGTH_LONG).show()
-                return@launch
-            }
-            AlertDialog.Builder(this@SettingsActivity)
-                .setTitle("Whitelisted sites (tap to remove)")
-                .setItems(hosts.toTypedArray()) { _, which ->
-                    lifecycleScope.launch {
-                        val updated = (settings.prefs.first()[SettingsStore.Keys.WHITELIST]
-                            ?: emptySet()) - hosts[which]
-                        settings.setWhitelist(updated)
-                        AdBlocker.whitelist = updated
-                        rebuild()
-                    }
-                }
-                .setNegativeButton("Close", null)
-                .show()
-        }
-    }
-
-    private fun editCustomSearchUrl() {
+    private fun showCustomSearchDialog(p: Preferences) {
         val input = EditText(this).apply {
             hint = "https://example.com/search?q=%s"
-            setText(SettingsStore.str(current!!, SettingsStore.Keys.CUSTOM_SEARCH_URL, ""))
+            setText(SettingsStore.str(p, SettingsStore.Keys.CUSTOM_SEARCH_URL, ""))
+            setPadding(48, 24, 48, 8)
         }
         AlertDialog.Builder(this)
-            .setTitle("Custom search URL")
-            .setMessage("Use %s where the search text should go.")
+            .setTitle("Custom search URL (use %s for the query)")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                lifecycleScope.launch {
-                    settings.set(SettingsStore.Keys.CUSTOM_SEARCH_URL, input.text.toString().trim())
-                    rebuild()
+                val url = input.text.toString().trim()
+                setAndRebuild {
+                    settings.set(SettingsStore.Keys.CUSTOM_SEARCH_URL, url)
+                    settings.set(SettingsStore.Keys.SEARCH_ENGINE, SearchEngine.CUSTOM.id)
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun editTextZoom() {
-        val currentZoom = SettingsStore.int(current!!, SettingsStore.Keys.TEXT_ZOOM, 100)
+    private fun showAppearanceDialog(p: Preferences) {
+        val theme = SettingsStore.str(p, SettingsStore.Keys.THEME_MODE, "system")
+        val accent = ThemeHelper.currentAccent(this)
+        val zoom = SettingsStore.int(p, SettingsStore.Keys.TEXT_ZOOM, 100)
+        val items = arrayOf(
+            "Theme: ${theme.replaceFirstChar { it.uppercase() }}",
+            "Accent colour: ${accent.replaceFirstChar { it.uppercase() }}",
+            "Website text size: $zoom%",
+            "Address bar position: ${if (SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, false)) "Bottom" else "Top"}",
+            "Homepage wallpaper: ${if (SettingsStore.str(p, SettingsStore.Keys.HOME_BG_URI, "").isBlank()) "None" else "Custom photo"}"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Appearance")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showThemeDialog(p)
+                    1 -> showAccentDialog(p)
+                    2 -> showTextSizeDialog(p)
+                    3 -> {
+                        val now = SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, false)
+                        setAndRebuild { settings.set(SettingsStore.Keys.ADDRESS_AT_BOTTOM, !now) }
+                    }
+                    4 -> showWallpaperDialog(p)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showThemeDialog(p: Preferences) {
+        val options = arrayOf("System", "Light", "Dark")
+        val ids = arrayOf("system", "light", "dark")
+        val current = SettingsStore.str(p, SettingsStore.Keys.THEME_MODE, "system")
+        AlertDialog.Builder(this)
+            .setTitle("Theme")
+            .setSingleChoiceItems(options, ids.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                dialog.dismiss()
+                when (ids[which]) {
+                    "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                    "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                    else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+                }
+                setAndRebuild { settings.set(SettingsStore.Keys.THEME_MODE, ids[which]) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAccentDialog(p: Preferences) {
+        val options = arrayOf("Pink", "Purple", "Blue", "Green", "Orange")
+        val ids = arrayOf("pink", "purple", "blue", "green", "orange")
+        val current = ThemeHelper.currentAccent(this)
+        AlertDialog.Builder(this)
+            .setTitle("Accent colour")
+            .setSingleChoiceItems(options, ids.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                dialog.dismiss()
+                val accent = ids[which]
+                ThemeHelper.mirrorAccent(this, accent)
+                setAndRebuild {
+                    settings.set(SettingsStore.Keys.ACCENT, accent)
+                }
+                recreate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTextSizeDialog(p: Preferences) {
+        val zoom = SettingsStore.int(p, SettingsStore.Keys.TEXT_ZOOM, 100)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(8))
+            setPadding(56, 32, 56, 8)
         }
-        val label = TextView(this).apply { text = "$currentZoom%" }
+        val label = TextView(this).apply { text = "$zoom%"; textSize = 16f }
         val seek = SeekBar(this).apply {
-            max = 150 // 50..200
-            progress = currentZoom - 50
+            max = 100 // 50% .. 150%
+            progress = (zoom - 50).coerceIn(0, 100)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
                     label.text = "${value + 50}%"
@@ -401,40 +364,259 @@ class SettingsActivity : AppCompatActivity() {
             .setTitle("Website text size")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
-                lifecycleScope.launch {
-                    settings.set(SettingsStore.Keys.TEXT_ZOOM, seek.progress + 50)
-                    Toast.makeText(this@SettingsActivity, "Text size updated", Toast.LENGTH_SHORT).show()
-                    rebuild()
-                }
+                setAndRebuild { settings.set(SettingsStore.Keys.TEXT_ZOOM, seek.progress + 50) }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    /** Downloads a maintained, plain-text domain block list (yoyo.org ad servers list). */
-    private fun updateBlockList() {
-        Toast.makeText(this, "Updating block list…", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val conn = URL(
-                        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0"
-                    ).openConnection()
-                    conn.connectTimeout = 10000
-                    conn.readTimeout = 15000
-                    val lines = conn.getInputStream().bufferedReader().readLines()
-                    AdBlocker.saveExtra(this@SettingsActivity, lines)
-                } catch (e: Exception) {
-                    -1
+    private fun showWallpaperDialog(p: Preferences) {
+        val has = SettingsStore.str(p, SettingsStore.Keys.HOME_BG_URI, "").isNotBlank()
+        val items = if (has) arrayOf("Choose a photo", "Remove wallpaper") else arrayOf("Choose a photo")
+        AlertDialog.Builder(this)
+            .setTitle("Homepage wallpaper")
+            .setItems(items) { _, which ->
+                if (which == 0) bgPicker.launch(arrayOf("image/*"))
+                else setAndRebuild { settings.set(SettingsStore.Keys.HOME_BG_URI, "") }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showVideoDialog(p: Preferences) {
+        val autoplay = SettingsStore.bool(p, SettingsStore.Keys.MEDIA_AUTOPLAY, true)
+        val pip = SettingsStore.bool(p, SettingsStore.Keys.PIP_ENABLED, false)
+        val orientation = SettingsStore.str(p, SettingsStore.Keys.FS_ORIENTATION, "sensor")
+        val items = arrayOf(
+            "Media autoplay: ${if (autoplay) "ON" else "OFF"}",
+            "Picture-in-picture: ${if (pip) "ON" else "OFF"}",
+            "Full-screen video orientation: ${orientation.replaceFirstChar { it.uppercase() }}"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Video Options")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> setAndRebuild { settings.set(SettingsStore.Keys.MEDIA_AUTOPLAY, !autoplay) }
+                    1 -> setAndRebuild { settings.set(SettingsStore.Keys.PIP_ENABLED, !pip) }
+                    2 -> showOrientationDialog(p)
                 }
             }
-            if (result >= 0) {
-                settings.set(SettingsStore.Keys.BLOCKLIST_EXTRA_COUNT, result)
-                Toast.makeText(this@SettingsActivity, "Block list updated: $result domains", Toast.LENGTH_LONG).show()
-                rebuild()
-            } else {
-                Toast.makeText(this@SettingsActivity, "Update failed. Check your connection.", Toast.LENGTH_LONG).show()
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showOrientationDialog(p: Preferences) {
+        val options = arrayOf("Sensor (auto)", "Landscape", "Portrait")
+        val ids = arrayOf("sensor", "landscape", "portrait")
+        val current = SettingsStore.str(p, SettingsStore.Keys.FS_ORIENTATION, "sensor")
+        AlertDialog.Builder(this)
+            .setTitle("Full-screen video orientation")
+            .setSingleChoiceItems(options, ids.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                dialog.dismiss()
+                setAndRebuild { settings.set(SettingsStore.Keys.FS_ORIENTATION, ids[which]) }
             }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDownloadDialog(p: Preferences) {
+        val notify = SettingsStore.bool(p, SettingsStore.Keys.DOWNLOAD_NOTIFY, true)
+        val items = arrayOf(
+            "Download notifications: ${if (notify) "ON" else "OFF"}",
+            "Open Downloads",
+            "Files go to: Download/MexoBrowser (Android DownloadManager folder)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Download Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> setAndRebuild { settings.set(SettingsStore.Keys.DOWNLOAD_NOTIFY, !notify) }
+                    1 -> startActivity(Intent(this, DownloadsActivity::class.java))
+                    else -> Unit
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAccessibilityDialog(p: Preferences) {
+        val zoom = SettingsStore.int(p, SettingsStore.Keys.TEXT_ZOOM, 100)
+        val zoomControls = SettingsStore.bool(p, SettingsStore.Keys.ZOOM_CONTROLS, true)
+        val items = arrayOf(
+            "Website text size: $zoom%",
+            "Pinch-to-zoom controls: ${if (zoomControls) "ON" else "OFF"}"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Accessibility")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showTextSizeDialog(p)
+                    1 -> setAndRebuild { settings.set(SettingsStore.Keys.ZOOM_CONTROLS, !zoomControls) }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showHomepageDialog(p: Preferences) {
+        val current = SettingsStore.str(p, SettingsStore.Keys.HOMEPAGE_URL, "")
+        val input = EditText(this).apply {
+            hint = "Leave empty for Mexo Home, or type a URL"
+            setText(current)
+            setPadding(48, 24, 48, 8)
         }
+        AlertDialog.Builder(this)
+            .setTitle("Homepage")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                var url = input.text.toString().trim()
+                if (url.isNotEmpty() && !url.startsWith("http://") && !url.startsWith("https://")) {
+                    url = "https://$url"
+                }
+                setAndRebuild { settings.set(SettingsStore.Keys.HOMEPAGE_URL, url) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showStartupDialog(p: Preferences) {
+        val options = arrayOf("Restore previous tabs", "Open homepage")
+        val ids = arrayOf("restore", "home")
+        val current = SettingsStore.str(p, SettingsStore.Keys.STARTUP_BEHAVIOR, "restore")
+        AlertDialog.Builder(this)
+            .setTitle("Startup")
+            .setSingleChoiceItems(options, ids.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                dialog.dismiss()
+                setAndRebuild { settings.set(SettingsStore.Keys.STARTUP_BEHAVIOR, ids[which]) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------ dialogs: Privacy / About
+
+    private fun showPersonalDataDialog(p: Preferences) {
+        val items = arrayOf("Clear browsing data", "Site whitelist (Privacy Guard)", "Reset all settings")
+        AlertDialog.Builder(this)
+            .setTitle("Manage Personal Data")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showClearDataDialog()
+                    1 -> startActivity(Intent(this, PrivacyGuardActivity::class.java))
+                    2 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Reset all settings?")
+                            .setMessage("Settings return to defaults. Bookmarks and history are kept.")
+                            .setPositiveButton("Reset") { _, _ ->
+                                lifecycleScope.launch {
+                                    settings.resetAll()
+                                    toast("Settings reset")
+                                    current = settings.prefs.first()
+                                    buildUi(current!!)
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showClearDataDialog() {
+        val choices = arrayOf("Browsing history", "Cookies", "Cache", "All website data")
+        val checked = booleanArrayOf(true, true, true, false)
+        AlertDialog.Builder(this)
+            .setTitle("Clear browsing data")
+            .setMultiChoiceItems(choices, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setPositiveButton("Clear") { _, _ ->
+                if (checked[0]) viewModel.clearHistory()
+                if (checked[1] || checked[3]) CookieManager.getInstance().removeAllCookies(null)
+                if (checked[2] || checked[3]) {
+                    try {
+                        val throwaway = WebView(this)
+                        throwaway.clearCache(true)
+                        throwaway.destroy()
+                    } catch (_: Exception) {
+                    }
+                }
+                if (checked[3]) WebStorage.getInstance().deleteAllData()
+                toast("Browsing data cleared")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRateDialog() {
+        val options = arrayOf("1★", "2★", "3★", "4★", "5★")
+        AlertDialog.Builder(this)
+            .setTitle("Rate Mexo Browser")
+            .setItems(options) { _, which ->
+                val stars = which + 1
+                setAndRebuild { settings.set(SettingsStore.Keys.RATE_STARS, stars) }
+                toast("Thanks for rating $stars★")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAboutDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Mexo Browser")
+            .setMessage(
+                "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+                    "Package: $packageName\n\n" +
+                    "A free, private Android browser: multi-layer ad & tracker blocking " +
+                    "(EasyList + EasyPrivacy), private tabs, no ads, no analytics, no tracking."
+            )
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun showFeedbackDialog() {
+        val input = EditText(this).apply {
+            hint = "Write your feedback…"
+            minLines = 3
+            setPadding(48, 24, 48, 8)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Feedback")
+            .setView(input)
+            .setPositiveButton("Send via…") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isEmpty()) {
+                    toast("Write something first")
+                    return@setPositiveButton
+                }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Mexo Browser feedback")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(send, "Send feedback"))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDebugDialog() {
+        val webViewPkg = try {
+            WebView.getCurrentWebViewPackage()?.packageName ?: "unknown"
+        } catch (_: Exception) {
+            "unknown"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Debug information")
+            .setMessage(
+                "App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+                    "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+                    "Device: ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                    "WebView package: $webViewPkg\n" +
+                    "EasyList rules: ${com.mexo.browser.core.AdBlocker.engine.adsList.ruleCount}\n" +
+                    "EasyPrivacy rules: ${com.mexo.browser.core.AdBlocker.engine.privacyList.ruleCount}"
+            )
+            .setPositiveButton("OK", null)
+            .show()
     }
 }

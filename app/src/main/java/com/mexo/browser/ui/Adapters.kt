@@ -49,6 +49,7 @@ class SpeedDialAdapter(
 /** Simple title + subtitle rows used for recent history, news and suggestions. */
 class LinkRowAdapter(
     private var items: List<Pair<String, String>>,
+    private val onLongClick: ((Pair<String, String>) -> Unit)? = null,
     private val onClick: (Pair<String, String>) -> Unit
 ) : RecyclerView.Adapter<LinkRowAdapter.VH>() {
 
@@ -65,6 +66,9 @@ class LinkRowAdapter(
         holder.title.text = item.first
         holder.subtitle.text = item.second
         holder.itemView.setOnClickListener { onClick(item) }
+        if (onLongClick != null) {
+            holder.itemView.setOnLongClickListener { onLongClick.invoke(item); true }
+        }
     }
 
     override fun getItemCount(): Int = items.size
@@ -79,7 +83,8 @@ class TabCardAdapter(
     private var tabs: List<BrowserTab>,
     private var activeId: Long,
     private val onSelect: (BrowserTab) -> Unit,
-    private val onClose: (BrowserTab) -> Unit
+    private val onClose: (BrowserTab) -> Unit,
+    private val onLongClick: (BrowserTab) -> Unit = {}
 ) : RecyclerView.Adapter<TabCardAdapter.VH>() {
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -88,6 +93,8 @@ class TabCardAdapter(
         val url: TextView = v.findViewById(R.id.tabUrl)
         val close: ImageView = v.findViewById(R.id.tabClose)
         val privateBadge: TextView = v.findViewById(R.id.tabPrivateBadge)
+        val pinBadge: TextView = v.findViewById(R.id.tabPinBadge)
+        val groupDot: View = v.findViewById(R.id.tabGroupDot)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
@@ -98,11 +105,29 @@ class TabCardAdapter(
         holder.title.text = tab.title.ifBlank { if (tab.showingHome) "New Tab" else tab.currentUrl }
         holder.url.text = if (tab.showingHome) "Mexo Home" else tab.currentUrl
         holder.privateBadge.visibility = if (tab.isPrivate) View.VISIBLE else View.GONE
+        holder.pinBadge.visibility = if (tab.pinned) View.VISIBLE else View.GONE
+        val groupColor = when (tab.groupTag) {
+            1 -> R.color.group_pink
+            2 -> R.color.group_blue
+            3 -> R.color.group_green
+            4 -> R.color.group_orange
+            else -> null
+        }
+        if (groupColor != null) {
+            holder.groupDot.visibility = View.VISIBLE
+            holder.groupDot.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(
+                    androidx.core.content.ContextCompat.getColor(holder.itemView.context, groupColor)
+                )
+        } else {
+            holder.groupDot.visibility = View.GONE
+        }
         val bmp: Bitmap? = tab.thumbnail
         if (bmp != null) holder.thumb.setImageBitmap(bmp) else holder.thumb.setImageResource(R.drawable.ic_globe)
         holder.thumb.scaleType = if (bmp != null) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
         holder.itemView.alpha = if (tab.id == activeId) 1.0f else 0.75f
         holder.itemView.setOnClickListener { onSelect(tab) }
+        holder.itemView.setOnLongClickListener { onLongClick(tab); true }
         holder.close.setOnClickListener { onClose(tab) }
     }
 

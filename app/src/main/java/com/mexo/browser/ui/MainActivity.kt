@@ -61,6 +61,7 @@ import com.mexo.browser.core.BrowserEvents
 import com.mexo.browser.core.BrowserPrefs
 import com.mexo.browser.core.BrowserTab
 import com.mexo.browser.core.DownloadHelper
+import com.mexo.browser.core.Verdict
 import com.mexo.browser.data.SearchEngine
 import com.mexo.browser.data.SettingsStore
 import com.mexo.browser.databinding.ActivityMainBinding
@@ -99,6 +100,15 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     private var urlBarFocused = false
     private var lastRecordedUrl: String = ""
     private var pendingBlocked = 0L
+    private var pendingTrackers = 0L
+    private val pendingSiteStats = mutableMapOf<String, Long>()
+    private var nightModeEnabled = false
+    private var pipEnabled = false
+    private var fsOrientation = "sensor"
+    private var startupBehavior = "restore"
+    private var homepageUrl = ""
+    private var offlineEnabled = true
+    private var panelExpanded = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -144,19 +154,32 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
             else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }
+        ThemeHelper.mirrorAccent(this, SettingsStore.str(snapshot, SettingsStore.Keys.ACCENT, "pink"))
+        ThemeHelper.applyAccent(this)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        AdBlocker.loadExtra(this)
-        AdBlocker.onBlocked = { pendingBlocked++ }
+        AdBlocker.init(this)
+        AdBlocker.onBlocked = { verdict, pageHost ->
+            if (verdict == Verdict.BLOCK_TRACKER) pendingTrackers++ else pendingBlocked++
+            val host = pageHost?.lowercase()
+            if (!host.isNullOrBlank()) {
+                synchronized(pendingSiteStats) {
+                    pendingSiteStats[host] = (pendingSiteStats[host] ?: 0L) + 1L
+                }
+            }
+        }
 
         setupHome()
         setupBars()
+        setupPanel()
         setupBackPress()
 
-        // Restore previous session (private tabs are never saved).
-        val savedTabs = SettingsStore.str(snapshot, SettingsStore.Keys.SAVED_TABS, "")
+        // Restore previous session (private tabs are never saved), unless the
+        // user chose "Open homepage" as the startup behaviour.
+        val savedTabs = if (startupBehavior == "home") ""
+            else SettingsStore.str(snapshot, SettingsStore.Keys.SAVED_TABS, "")
         val startUrl = intent?.dataString?.takeIf {
             it.startsWith("http://") || it.startsWith("https://")
         }
@@ -183,10 +206,28 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         if (startUrl != null) {
             openInNewTab(startUrl)
         }
+        if (startupBehavior == "home" && homepageUrl.isNotBlank() && startUrl == null) {
+            loadInActiveTab(homepageUrl)
+        }
+        handleSpecialIntent(intent)
 
         observeSettings()
         observeHomeData()
         maybeLockApp()
+    }
+
+    /** Playlist "open offline page" and Privacy Guard "open private tab" intents. */
+    private fun handleSpecialIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_PRIVATE, false)) {
+            intent.removeExtra(EXTRA_OPEN_PRIVATE)
+            createTab(isPrivate = true)
+        }
+        val file = intent.getStringExtra(EXTRA_OPEN_FILE)
+        if (!file.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_OPEN_FILE)
+            loadInActiveTab("file://" + file)
+        }
     }
 
     private fun applySnapshot(p: androidx.datastore.preferences.core.Preferences) {
@@ -194,7 +235,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             javaScriptEnabled = SettingsStore.bool(p, SettingsStore.Keys.JAVASCRIPT, true),
             textZoom = SettingsStore.int(p, SettingsStore.Keys.TEXT_ZOOM, 100),
             desktopModeDefault = SettingsStore.bool(p, SettingsStore.Keys.DESKTOP_DEFAULT, false),
-            doNotTrack = SettingsStore.bool(p, SettingsStore.Keys.DNT, false)
+            doNotTrack = SettingsStore.bool(p, SettingsStore.Keys.DNT, false),
+            mediaAutoplay = SettingsStore.bool(p, SettingsStore.Keys.MEDIA_AUTOPLAY, true),
+            zoomControls = SettingsStore.bool(p, SettingsStore.Keys.ZOOM_CONTROLS, true),
+            thirdPartyCookies = SettingsStore.bool(p, SettingsStore.Keys.THIRD_PARTY_COOKIES, false)
         )
         searchEngine = SearchEngine.fromId(SettingsStore.str(p, SettingsStore.Keys.SEARCH_ENGINE, "google"))
         customSearchUrl = SettingsStore.str(p, SettingsStore.Keys.CUSTOM_SEARCH_URL, "")
@@ -202,8 +246,16 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         newsEnabled = SettingsStore.bool(p, SettingsStore.Keys.NEWS, true)
         downloadNotify = SettingsStore.bool(p, SettingsStore.Keys.DOWNLOAD_NOTIFY, true)
         addressAtBottom = SettingsStore.bool(p, SettingsStore.Keys.ADDRESS_AT_BOTTOM, false)
+        nightModeEnabled = SettingsStore.bool(p, SettingsStore.Keys.EXT_NIGHT_MODE, false)
+        pipEnabled = SettingsStore.bool(p, SettingsStore.Keys.PIP_ENABLED, false)
+        fsOrientation = SettingsStore.str(p, SettingsStore.Keys.FS_ORIENTATION, "sensor")
+        startupBehavior = SettingsStore.str(p, SettingsStore.Keys.STARTUP_BEHAVIOR, "restore")
+        homepageUrl = SettingsStore.str(p, SettingsStore.Keys.HOMEPAGE_URL, "")
+        offlineEnabled = SettingsStore.bool(p, SettingsStore.Keys.EXT_OFFLINE_PAGES, true)
         AdBlocker.enabled = SettingsStore.bool(p, SettingsStore.Keys.AD_BLOCK, true)
+        AdBlocker.trackerProtection = SettingsStore.bool(p, SettingsStore.Keys.TRACKER_PROTECTION, true)
         AdBlocker.whitelist = p[SettingsStore.Keys.WHITELIST] ?: emptySet()
+        ThemeHelper.mirrorAccent(this, SettingsStore.str(p, SettingsStore.Keys.ACCENT, "pink"))
     }
 
     private fun observeSettings() {
@@ -216,6 +268,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
                     try {
                         t.webView.settings.textZoom = prefs.textZoom
                         t.webView.settings.javaScriptEnabled = prefs.javaScriptEnabled
+                        t.webView.settings.mediaPlaybackRequiresUserGesture = !prefs.mediaAutoplay
+                        t.webView.settings.builtInZoomControls = prefs.zoomControls
+                        CookieManager.getInstance()
+                            .setAcceptThirdPartyCookies(t.webView, prefs.thirdPartyCookies)
                     } catch (_: Exception) {
                     }
                 }
@@ -520,6 +576,132 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         })
     }
 
+    // ------------------------------------------------------------------ control panel
+
+    private fun setupPanel() {
+        var downY = 0f
+        binding.panelHandle.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.y
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dy = ev.y - downY
+                    when {
+                        dy < -40 -> setPanelExpanded(true)
+                        dy > 40 -> setPanelExpanded(false)
+                        else -> setPanelExpanded(!panelExpanded)
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        binding.btnPanelFavorites.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(
+                Intent(this, BookmarksActivity::class.java)
+                    .putExtra(BookmarksActivity.EXTRA_FAVORITES, true)
+            )
+        }
+        binding.btnPanelHistory.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, HistoryActivity::class.java))
+        }
+        binding.btnPanelDownloads.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, DownloadsActivity::class.java))
+        }
+        binding.btnPanelPlaylist.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, PlaylistActivity::class.java))
+        }
+        binding.btnSetDefault.setOnClickListener { DefaultBrowser.request(this) }
+        binding.rowPrivacyGuard.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, PrivacyGuardActivity::class.java))
+        }
+        binding.rowPanelSettings.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        binding.btnPanelForward.setOnClickListener {
+            activeTab?.webView?.let { if (it.canGoForward()) it.goForward() }
+        }
+        binding.btnPanelAddBookmark.setOnClickListener { showAddBookmarkDialog() }
+        binding.btnPanelPower.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Close Mexo Browser?")
+                .setMessage("The app will close. Your tabs are saved for next time (private tabs are not).")
+                .setPositiveButton("Close") { _, _ -> finishAffinity() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        binding.btnPanelExtensions.setOnClickListener {
+            setPanelExpanded(false)
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        }
+        binding.btnPanelRefresh.setOnClickListener {
+            val tab = activeTab ?: return@setOnClickListener
+            if (!tab.showingHome) tab.webView.reload()
+        }
+        binding.btnHomeCustomize.setOnClickListener { showCustomizeDialog() }
+    }
+
+    private fun setPanelExpanded(expanded: Boolean) {
+        panelExpanded = expanded
+        binding.panelBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        if (expanded) {
+            binding.panelBody.alpha = 0f
+            binding.panelBody.animate().alpha(1f).setDuration(180).start()
+        }
+    }
+
+    private fun showCustomizeDialog() {
+        val items = arrayOf(
+            "Change homepage wallpaper",
+            "Remove homepage wallpaper",
+            "Add a shortcut",
+            "Appearance settings"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Customize home page")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> bgPickerLauncher.launch(arrayOf("image/*"))
+                    1 -> lifecycleScope.launch {
+                        settings.set(SettingsStore.Keys.HOME_BG_URI, "")
+                        binding.homeBg.setImageDrawable(null)
+                        Toast.makeText(this@MainActivity, "Wallpaper removed", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> showAddShortcutDialog()
+                    3 -> startActivity(Intent(this, SettingsActivity::class.java))
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private val bgPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+                lifecycleScope.launch {
+                    settings.set(SettingsStore.Keys.HOME_BG_URI, uri.toString())
+                    try {
+                        binding.homeBg.setImageURI(uri)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
     private fun setupBackPress() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -591,6 +773,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun closeTab(tab: BrowserTab) {
+        if (tab.pinned) {
+            Toast.makeText(this, "Tab is pinned. Unpin it first (long-press the tab card).", Toast.LENGTH_SHORT).show()
+            return
+        }
         val wasActive = tab == activeTab
         val idx = tabs.indexOf(tab)
         tabs.remove(tab)
@@ -604,10 +790,59 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     private fun closeAllTabs() {
-        tabs.toList().forEach { it.destroy() }
+        val pinnedTabs = tabs.filter { it.pinned }
+        tabs.filter { !it.pinned }.forEach { it.destroy() }
         tabs.clear()
+        tabs.addAll(pinnedTabs)
         activeTab = null
-        createTab(isPrivate = false)
+        if (tabs.isEmpty()) {
+            createTab(isPrivate = false)
+        } else {
+            switchTab(tabs.first())
+        }
+        updateTabCount()
+    }
+
+    private fun duplicateTab(source: BrowserTab) {
+        val copy = createTab(isPrivate = source.isPrivate, attach = false)
+        copy.groupTag = source.groupTag
+        copy.applyDesktopMode(source.desktopMode)
+        val url = when {
+            source.pendingUrl != null -> source.pendingUrl
+            source.currentUrl.startsWith("http") || source.currentUrl.startsWith("file:") -> source.currentUrl
+            else -> null
+        }
+        switchTab(copy)
+        if (url != null) loadInActiveTab(url) else showHome()
+    }
+
+    private fun closeDuplicateTabs() {
+        val seen = HashSet<String>()
+        var closed = 0
+        tabs.toList().forEach { tab ->
+            val key = if (tab.showingHome) "" else tab.currentUrl
+            if (key.isBlank() || tab.pinned) {
+                if (key.isNotBlank()) seen.add(key)
+                return@forEach
+            }
+            if (!seen.add(key)) {
+                val wasActive = tab == activeTab
+                val idx = tabs.indexOf(tab)
+                tabs.remove(tab)
+                tab.destroy()
+                closed++
+                if (wasActive && tabs.isNotEmpty()) {
+                    switchTab(tabs[minOf(idx, tabs.size - 1)])
+                }
+            }
+        }
+        if (tabs.isEmpty()) createTab(isPrivate = false)
+        updateTabCount()
+        Toast.makeText(
+            this,
+            if (closed > 0) "Closed $closed duplicate tab(s)" else "No duplicate tabs",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun captureThumbnail(tab: BrowserTab?) {
@@ -635,15 +870,58 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         val dialog = BottomSheetDialog(this)
         val view = LayoutInflater.from(this).inflate(R.layout.sheet_tabs, null)
         val list = view.findViewById<RecyclerView>(R.id.tabsList)
-        val adapter = TabCardAdapter(tabs.toList(), activeTab?.id ?: -1,
+        var searchQuery = ""
+        var groupFilter = -1 // -1 = all groups, 0..4 = group tag (0 = ungrouped shown in All only)
+
+        fun filteredTabs(): List<BrowserTab> {
+            var result = tabs.toList()
+            if (groupFilter > 0) result = result.filter { it.groupTag == groupFilter }
+            if (searchQuery.isNotBlank()) {
+                val q = searchQuery.lowercase()
+                result = result.filter {
+                    it.title.lowercase().contains(q) || it.currentUrl.lowercase().contains(q)
+                }
+            }
+            return result
+        }
+
+        val adapter = TabCardAdapter(filteredTabs(), activeTab?.id ?: -1,
             onSelect = { tab -> dialog.dismiss(); switchTab(tab) },
             onClose = { tab ->
                 closeTab(tab)
-                (list.adapter as? TabCardAdapter)?.submit(tabs.toList(), activeTab?.id ?: -1)
-                if (tabs.isEmpty()) dialog.dismiss()
+                (list.adapter as? TabCardAdapter)?.submit(filteredTabs(), activeTab?.id ?: -1)
+            },
+            onLongClick = { tab ->
+                showTabActions(tab) {
+                    (list.adapter as? TabCardAdapter)?.submit(filteredTabs(), activeTab?.id ?: -1)
+                }
             })
         list.layoutManager = GridLayoutManager(this, 2)
         list.adapter = adapter
+
+        val search = view.findViewById<EditText>(R.id.tabsSearch)
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString()?.trim() ?: ""
+                adapter.submit(filteredTabs(), activeTab?.id ?: -1)
+            }
+
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+
+        fun chip(id: Int, group: Int) {
+            view.findViewById<View>(id).setOnClickListener {
+                groupFilter = group
+                adapter.submit(filteredTabs(), activeTab?.id ?: -1)
+            }
+        }
+        chip(R.id.chipGroupAll, -1)
+        chip(R.id.chipGroup1, 1)
+        chip(R.id.chipGroup2, 2)
+        chip(R.id.chipGroup3, 3)
+        chip(R.id.chipGroup4, 4)
+
         view.findViewById<View>(R.id.btnNewTab).setOnClickListener {
             dialog.dismiss(); createTab(isPrivate = false)
         }
@@ -651,10 +929,62 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             dialog.dismiss(); createTab(isPrivate = true)
         }
         view.findViewById<View>(R.id.btnCloseAllTabs).setOnClickListener {
-            dialog.dismiss(); closeAllTabs()
+            closeAllTabs()
+            adapter.submit(filteredTabs(), activeTab?.id ?: -1)
         }
         dialog.setContentView(view)
         dialog.show()
+    }
+
+    private fun showTabActions(tab: BrowserTab, onChanged: () -> Unit) {
+        val groupNames = arrayOf("No group", "Pink group", "Blue group", "Green group", "Orange group")
+        val items = arrayOf(
+            if (tab.pinned) "Unpin tab" else "Pin tab",
+            "Duplicate tab",
+            "Set group: ${groupNames[tab.groupTag]}",
+            "Close other tabs",
+            "Close tab"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(tab.title.ifBlank { "Tab" })
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        tab.pinned = !tab.pinned
+                        onChanged()
+                    }
+                    1 -> {
+                        duplicateTab(tab)
+                        onChanged()
+                    }
+                    2 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Tab group")
+                            .setItems(groupNames) { _, g ->
+                                tab.groupTag = g
+                                onChanged()
+                            }
+                            .show()
+                    }
+                    3 -> {
+                        tabs.toList().forEach { other ->
+                            if (other != tab && !other.pinned) {
+                                tabs.remove(other)
+                                other.destroy()
+                            }
+                        }
+                        if (!tabs.contains(tab)) tabs.add(tab)
+                        switchTab(tab)
+                        updateTabCount()
+                        onChanged()
+                    }
+                    4 -> {
+                        closeTab(tab)
+                        onChanged()
+                    }
+                }
+            }
+            .show()
     }
 
     fun openInNewTab(url: String) {
@@ -706,6 +1036,10 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
 
     private fun showHome() {
         val tab = activeTab ?: return
+        if (homepageUrl.isNotBlank()) {
+            loadInActiveTab(homepageUrl)
+            return
+        }
         tab.showingHome = true
         binding.homeView.visibility = View.VISIBLE
         binding.urlBar.setText("")
@@ -789,6 +1123,27 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             lastRecordedUrl = url
             viewModel.addHistory(title ?: "", url)
         }
+        if (nightModeEnabled && url.startsWith("http")) {
+            applyNightMode(tab)
+        }
+    }
+
+    /** Night Mode module (Extensions): invert page colours, keep media normal. */
+    private fun applyNightMode(tab: BrowserTab) {
+        val js = """
+            (function(){
+              if (document.getElementById('mexo-night')) return;
+              var s = document.createElement('style');
+              s.id = 'mexo-night';
+              s.textContent = 'html{filter:invert(1) hue-rotate(180deg)!important;background:#111!important}' +
+                'img,video,canvas,picture,svg image{filter:invert(1) hue-rotate(180deg)!important}';
+              if (document.head) document.head.appendChild(s);
+            })()
+        """.trimIndent()
+        try {
+            tab.webView.evaluateJavascript(js, null)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onPageError(tab: BrowserTab, url: String, description: String) {
@@ -801,7 +1156,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
             <style>body{font-family:sans-serif;background:#121212;color:#eee;text-align:center;padding:48px 24px}
             h1{font-size:52px;margin:0}h2{font-weight:600}p{color:#aaa;word-break:break-all}
-            a{display:inline-block;margin-top:20px;background:#7C4DFF;color:#fff;padding:12px 28px;
+            a{display:inline-block;margin-top:20px;background:#E84393;color:#fff;padding:12px 28px;
             border-radius:24px;text-decoration:none;font-weight:600}</style></head>
             <body><h1>⚠</h1><h2>Page couldn't load</h2><p>$description</p><p>$url</p>
             <a href="$safeUrl">Retry</a></body></html>
@@ -891,6 +1246,11 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         )
         binding.fullscreenContainer.visibility = View.VISIBLE
         setSystemBarsHidden(true)
+        requestedOrientation = when (fsOrientation) {
+            "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     override fun onHideCustomView() {
@@ -931,7 +1291,24 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             binding.topBar.visibility = View.VISIBLE
             binding.bottomBar.visibility = View.VISIBLE
         }
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         setSystemBarsHidden(false)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Picture-in-picture (Video Options): keep a full-screen video playing
+        // in a floating window when the user leaves the app mid-video.
+        if (pipEnabled && fullscreenView != null && android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(android.util.Rational(16, 9))
+                        .build()
+                )
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun enterFullscreenMode() {
@@ -950,6 +1327,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         val tab = activeTab
         val url = tab?.currentUrl ?: ""
         popup.menu.findItem(R.id.menu_desktop).isChecked = tab?.desktopMode == true
+        popup.menu.findItem(R.id.menu_pin).isChecked = tab?.pinned == true
         val host = try {
             Uri.parse(url).host
         } catch (_: Exception) {
@@ -967,10 +1345,22 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         when (item.itemId) {
             R.id.menu_new_tab -> createTab(isPrivate = false)
             R.id.menu_new_private -> createTab(isPrivate = true)
+            R.id.menu_duplicate -> if (tab != null) duplicateTab(tab)
+            R.id.menu_pin -> {
+                if (tab != null) {
+                    tab.pinned = !tab.pinned
+                    Toast.makeText(
+                        this, if (tab.pinned) "Tab pinned" else "Tab unpinned", Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            R.id.menu_close_dupes -> closeDuplicateTabs()
             R.id.menu_bookmarks -> startActivity(Intent(this, BookmarksActivity::class.java))
             R.id.menu_history -> startActivity(Intent(this, HistoryActivity::class.java))
             R.id.menu_downloads -> startActivity(Intent(this, DownloadsActivity::class.java))
             R.id.menu_add_bookmark -> showAddBookmarkDialog()
+            R.id.menu_playlist_add -> addToPlaylist()
+            R.id.menu_save_offline -> savePageOffline()
             R.id.menu_find -> showFindBar()
             R.id.menu_reader -> showReaderMode()
             R.id.menu_translate -> {
@@ -1004,7 +1394,8 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
             }
             R.id.menu_fullscreen -> enterFullscreenMode()
             R.id.menu_adblock_site -> toggleAdBlockForSite()
-            R.id.menu_blocked_stats -> showBlockedStats()
+            R.id.menu_blocked_stats -> startActivity(Intent(this, PrivacyGuardActivity::class.java))
+            R.id.menu_privacy_guard -> startActivity(Intent(this, PrivacyGuardActivity::class.java))
             R.id.menu_clear_data -> showClearDataDialog()
             R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
             R.id.menu_close_all -> closeAllTabs()
@@ -1034,19 +1425,73 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         }
     }
 
-    private fun showBlockedStats() {
+    private fun addToPlaylist() {
+        val tab = activeTab ?: return
+        val url = tab.currentUrl
+        if (!url.startsWith("http")) {
+            Toast.makeText(this, "Open a website first", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
-            val total = settings.prefs.first()[SettingsStore.Keys.BLOCKED_COUNT] ?: 0L
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("Ad blocker")
-                .setMessage(
-                    "Blocked so far: ${total + pendingBlocked} ad/tracker requests.\n\n" +
-                        "Built-in list: ${180}+ domains, plus ${AdBlocker.extraCount()} from the updated list.\n\n" +
-                        "Note: ads served from the same domain as the site itself (for example most " +
-                        "YouTube ads) cannot be blocked by any host-based blocker."
-                )
-                .setPositiveButton("OK", null)
-                .show()
+            val existing = viewModel.findBookmark(url)
+            if (existing == null) {
+                viewModel.addBookmark(tab.title.ifBlank { url }, url, PlaylistActivity.PLAYLIST_FOLDER)
+                Toast.makeText(this@MainActivity, "Saved to Playlist", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this@MainActivity, "Already in your bookmarks", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun savePageOffline() {
+        val tab = activeTab ?: return
+        val url = tab.currentUrl
+        if (tab.showingHome || !url.startsWith("http")) {
+            Toast.makeText(this, "Open a website first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!offlineEnabled) {
+            Toast.makeText(this, "Offline Pages module is off — enable it in Extensions", Toast.LENGTH_LONG).show()
+            return
+        }
+        val dir = java.io.File(filesDir, "offline")
+        if (!dir.exists()) dir.mkdirs()
+        val file = java.io.File(dir, "page_${System.currentTimeMillis()}.mht")
+        val title = tab.title.ifBlank { url }
+        try {
+            tab.webView.saveWebArchive(file.absolutePath, false) { savedPath ->
+                if (savedPath == null) {
+                    Toast.makeText(this, "Could not save this page offline", Toast.LENGTH_SHORT).show()
+                    return@saveWebArchive
+                }
+                lifecycleScope.launch {
+                    try {
+                        val existing = SettingsStore.str(
+                            settings.prefs.first(), SettingsStore.Keys.OFFLINE_PAGES_JSON, ""
+                        )
+                        val arr = if (existing.isBlank()) JSONArray() else try {
+                            JSONArray(existing)
+                        } catch (_: Exception) {
+                            JSONArray()
+                        }
+                        arr.put(
+                            JSONObject()
+                                .put("title", title)
+                                .put("url", url)
+                                .put("path", savedPath)
+                                .put("savedAt", System.currentTimeMillis())
+                        )
+                        settings.set(SettingsStore.Keys.OFFLINE_PAGES_JSON, arr.toString())
+                        Toast.makeText(
+                            this@MainActivity, "Saved offline — find it in Playlist", Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(this@MainActivity, "Saved, but listing it failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not save this page offline", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1371,6 +1816,7 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
             openInNewTab(url)
         }
+        handleSpecialIntent(intent)
     }
 
     override fun onPause() {
@@ -1384,11 +1830,51 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
         val ordered = if (activeUrl != null && urls.contains(activeUrl)) {
             listOf(activeUrl) + urls.filter { it != activeUrl }
         } else urls
+        val adsToFlush = pendingBlocked
+        val trackersToFlush = pendingTrackers
+        pendingBlocked = 0
+        pendingTrackers = 0
+        val siteStatsSnapshot: Map<String, Long> = synchronized(pendingSiteStats) {
+            val copy = pendingSiteStats.toMap()
+            pendingSiteStats.clear()
+            copy
+        }
         lifecycleScope.launch {
             settings.set(SettingsStore.Keys.SAVED_TABS, JSONArray(ordered).toString())
-            if (pendingBlocked > 0) {
-                settings.addBlocked(pendingBlocked)
-                pendingBlocked = 0
+            if (adsToFlush + trackersToFlush > 0) {
+                settings.addBlocked(adsToFlush + trackersToFlush)
+            }
+            if (trackersToFlush > 0 || siteStatsSnapshot.isNotEmpty()) {
+                val p = settings.prefs.first()
+                if (trackersToFlush > 0) {
+                    settings.set(
+                        SettingsStore.Keys.TRACKERS_BLOCKED,
+                        (p[SettingsStore.Keys.TRACKERS_BLOCKED] ?: 0L) + trackersToFlush
+                    )
+                }
+                if (siteStatsSnapshot.isNotEmpty()) {
+                    val merged = mutableMapOf<String, Long>()
+                    val existing = SettingsStore.str(p, SettingsStore.Keys.STATS_JSON, "")
+                    if (existing.isNotBlank()) {
+                        try {
+                            val obj = JSONObject(existing)
+                            val keys = obj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                merged[k] = obj.optLong(k)
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    siteStatsSnapshot.forEach { (host, count) ->
+                        merged[host] = (merged[host] ?: 0L) + count
+                    }
+                    // Keep the top 200 sites so the stored JSON stays small.
+                    val trimmed = merged.entries.sortedByDescending { it.value }.take(200)
+                    val out = JSONObject()
+                    trimmed.forEach { out.put(it.key, it.value) }
+                    settings.set(SettingsStore.Keys.STATS_JSON, out.toString())
+                }
             }
         }
         tabs.forEach { it.webView.onPause() }
@@ -1405,6 +1891,8 @@ class MainActivity : AppCompatActivity(), BrowserEvents {
     }
 
     companion object {
+        const val EXTRA_OPEN_PRIVATE = "mexo_open_private"
+        const val EXTRA_OPEN_FILE = "mexo_open_file"
         private const val ADD_TILE_URL = "mexo://add"
         @Volatile
         private var unlockedThisProcess = false
